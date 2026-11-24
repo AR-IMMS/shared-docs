@@ -51,6 +51,27 @@ sequenceDiagram
 | `POST /v1/enrollments/recover` | Agent | `200` same outcome or nonsecret terminal error | Requires attempt-specific recovery proof; **not** bare UUID lookup |
 | `POST /internal/v1/installations/{agent_id}/revoke` | Core | `202` or confirmed revocation record | Persist revoke **before** disconnecting live sessions |
 | `POST /internal/v1/installations/{agent_id}/rotate` | Core | operation reference | **Open** how new secret is securely conveyed to currently online Agent |
+| `POST /internal/v1/otlp/credentials/introspect` | Gateway ingress | active identity or inactive | Dedicated ingress mTLS identity; every request checks active `otlp.write` scope and expiry; no positive cache |
+
+### Implemented OTLP credential proposal (2026-11-25; cross-service approval pending)
+
+Agent enrollment retains its OpAMP credential and adds `otlp_credential` with
+`credential_id`, one-time `token`, `scope: "otlp.write"`, and `expires_at`.
+Fleet stores only the token digest in the identity credential records and
+returns the original credential on same-attempt recovery. OTLP bearer lifetime
+is 90 days. Core mTLS calls
+`POST /internal/v1/agents/{agent_id}/revoke` with
+`{"schema_version":1,"operation_id":"..."}`; Fleet revokes OpAMP and OTLP
+credentials in one Mongo transaction. The Gateway ingress calls
+`POST /internal/v1/otlp/credentials/introspect` over HTTPS with a dedicated,
+verified client certificate and `{"token":"..."}`. Fleet returns
+`{"schema_version":1,"active":true,"agent_id":"...","credential_id":"...","scope":"otlp.write","expires_at":"..."}`;
+inactive/unknown/expired credentials return `active:false` without identity.
+Fleet errors are unavailable, and ingress denies telemetry while Fleet is
+unavailable. No introspection success is cached; revocation denies the next
+request after commit, with an already-authorized in-flight request bounded by
+the ingress request deadline. This is a proposed implementation contract, not
+cross-repository approval.
 
 ### Example: trusted invitation request
 
