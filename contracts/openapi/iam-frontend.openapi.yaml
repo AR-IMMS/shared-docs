@@ -185,7 +185,6 @@ paths:
 
   /api/v1/auth/browser/refresh:
     post:
-      security: []
       operationId: refreshBrowserSession
       summary: Rotate the browser refresh cookie
       description: |

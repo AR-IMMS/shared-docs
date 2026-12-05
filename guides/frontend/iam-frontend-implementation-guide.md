@@ -4,25 +4,25 @@ This guide **inherits** the shared [Frontend implementation guide](frontend-impl
 
 ## How the shared guide maps to IAM
 
-| Shared guide principle | IAM application |
-| --- | --- |
-| Organize by feature | Keep sign-in/session UI and user administration in the IAM feature area; use the repository's established structure. |
-| Keep I/O behind an API adapter | Put IAM routes, token headers/cookies, envelope handling, and error normalization in an IAM API adapter. Screens should not construct URLs. |
-| Use typed contracts | Use [`iam-frontend.openapi.yaml`](../../contracts/openapi/iam-frontend.openapi.yaml) for endpoints, payloads, errors, and enums. Keep generated types isolated from handwritten state and policy. |
-| Model all UI states | Handle restoring, signed out, authenticated, password-change-required, loading, empty directory, validation, forbidden, conflict, throttled, and failed-refresh states. |
-| Keep server rules authoritative | Permission checks can hide or disable controls for clarity; every action must still handle server `403`. Do not duplicate role-to-permission rules in the UI. |
-| Protect sensitive data | Keep access and CSRF tokens in memory where possible; keep native refresh tokens in platform secure storage; never persist or log temporary passwords. |
-| Verify focused behavior | Test the client-specific auth flow, password gate, refresh failure, permission-aware UI, cursor paging, and one-time credential display. |
+| Shared guide principle          | IAM application                                                                                                                                                                                                                                                                           |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Organize by feature             | Keep sign-in/session UI and user administration in the IAM feature area; use the repository's established structure.                                                                                                                                                                      |
+| Keep I/O behind an API adapter  | Put IAM routes, token headers/cookies, envelope handling, and error normalization in an IAM API adapter. Screens should not construct URLs.                                                                                                                                               |
+| Use typed contracts             | Use [`iam-frontend.openapi.yaml`](../../contracts/openapi/iam-frontend.openapi.yaml) for endpoints, payloads, errors, and enums. Keep generated types isolated from handwritten state and policy.                                                                                         |
+| Model all UI states             | Handle restoring, signed out, authenticated, password-change-required, loading, empty directory, validation, forbidden, conflict, throttled, and failed-refresh states.                                                                                                                   |
+| Keep server rules authoritative | Permission checks can hide or disable controls for clarity; every action must still handle server `403`. Do not duplicate role-to-permission rules in the UI.                                                                                                                             |
+| Protect sensitive data          | Keep the access token in memory. The approved Dashboard exception stores the rotating refresh token in per-tab `sessionStorage`; this is JavaScript-accessible and does not meet the native contract's OS-protected storage requirement. Never log tokens or persist temporary passwords. |
+| Verify focused behavior         | Test the client-specific auth flow, password gate, refresh failure, permission-aware UI, cursor paging, and one-time credential display.                                                                                                                                                  |
 
 ## Session and authentication flows
 
-### Browser Dashboard
+### Dashboard browser client
 
-- Use `/auth/browser/login`, `/auth/browser/refresh`, and `/auth/browser/logout`.
-- Let the browser manage the HttpOnly refresh cookie. Do not read or copy it into JavaScript.
-- Keep the access token and current CSRF token in memory. Send `X-CSRF-Token` and the exact `Origin` on refresh and logout; replace the CSRF token after each successful refresh.
-- Configure credentialed requests for the API origin. Prefer same-origin deployment through a reverse proxy; validate cookie and CORS behavior on the deployed origin.
-- Restore the session by refreshing, then load `/auth/me`. Clear client session state and show sign-in when refresh fails.
+- The Dashboard currently uses `/auth/login`, `/auth/refresh`, and `/auth/logout` as an approved exception to the native-client contract because the configured cross-site API cannot reliably set its browser refresh cookie.
+- Keep the access token in memory. Store only the rotating refresh token in per-tab `sessionStorage` to support reload restoration; send it in the `/auth/refresh` JSON body and replace it after every successful rotation.
+- `sessionStorage` is readable by page JavaScript and is not OS-protected secure storage. This exception increases exposure to XSS and must not be described as contract-conformant; prefer a same-site/reverse-proxy browser-cookie flow for production.
+- Let the browser supply `Origin`. Do not persist tokens in local storage, include them in URLs, logs, analytics, screenshots, or error reports.
+- Restore the session by refreshing, then load `/auth/me`. Clear client token state and show sign-in when refresh fails.
 
 ### Native clients
 
@@ -63,7 +63,7 @@ This guide **inherits** the shared [Frontend implementation guide](frontend-impl
 
 ## IAM delivery checklist
 
-- [ ] Browser or native transport matches the client type.
+- [ ] Transport matches the client type, or a security-approved exception is documented.
 - [ ] Refresh rotation, session restoration, logout, and failure cleanup work.
 - [ ] Password-change-required state blocks ordinary routes.
 - [ ] Permission-aware controls still handle server `403` responses.
