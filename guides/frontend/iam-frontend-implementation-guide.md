@@ -50,8 +50,19 @@ This guide **inherits** the shared [Frontend implementation guide](frontend-impl
 - List users with `/users?page_size=20`; pass `next_cursor` back unchanged as `cursor`, and stop when it is `null`. The current contract does not define search or sort parameters.
 - Use `PATCH /users/{user_id}` for username, email, and display name. Use the dedicated `PUT` endpoints for role, additional permissions, and status.
 - Explain that changing a role clears additional permissions. Show the server-returned user after a successful mutation.
-- Create and reset-password responses contain a one-time temporary password. Display it once, clear it when the view closes, and keep it out of global state and browser storage.
+- Creating a user queues an account setup email. The response contains the user record, not a temporary password or setup token. Treat the response as confirmation that email was queued, not delivered.
+- Admin password-reset responses still contain a one-time temporary password. Display it once, clear it when the view closes, and keep it out of global state and browser storage.
 - On `409`, reload current server state and ask the user to review before retrying. The server protects the last active IT Admin and rejects certain self-administration changes.
+
+## Initial account setup
+
+- Use [`iam-account-setup.openapi.yaml`](../../contracts/openapi/iam-account-setup.openapi.yaml) for the focused create, setup-password, and resend contract; use the full IAM contract for shared schemas and all other IAM operations.
+- Creating a user requires `user:manage` and queues the initial setup email. The user is `ACTIVE` with `must_change_password: true`; no separate email-verification field or pending account status is returned.
+- Read the one-time token from the email link's `token` query parameter, keep it in memory, and remove it from the visible URL. Do not log the token or password or send them to analytics.
+- Submit `token` and `new_password` to public `POST /auth/account-setup`. The password must be 12–256 characters. Success clears `must_change_password` but does not create a session; send the user to the existing sign-in flow.
+- Admins with `user:manage` can resend with `POST /users/{user_id}/setup-email/resend`. A `202` response means queued, not delivered. Resending rotates the token and invalidates the earlier link.
+- Tokens are single-use and expire after 24 hours by default. Correcting the email through `PATCH /users/{user_id}` revokes the old token; resend to the corrected address.
+- Show useful recovery states for invalid or expired tokens (`400`), concurrent account changes (`409`), rate limits (`429`, honoring `Retry-After`), and email-service unavailability (`503`).
 
 ## HTTP behavior
 

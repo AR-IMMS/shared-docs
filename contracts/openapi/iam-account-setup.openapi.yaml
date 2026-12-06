@@ -1,0 +1,78 @@
+openapi: 3.1.2
+info:
+  title: AR-IMMS Core IAM Account Setup API
+  version: 1.0.0
+  description: |
+    Focused frontend view of user provisioning, initial password setup, and
+    setup-email resend. Request, response, parameter, and security definitions
+    are reused from `iam-frontend.openapi.yaml`, the shared IAM contract.
+
+paths:
+  /api/v1/users:
+    post:
+      operationId: createUser
+      summary: Create a user and queue initial account setup email
+      tags: [Users]
+      security:
+        - HumanAccessToken: []
+      requestBody:
+        $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1users/post/requestBody'
+      responses:
+        '201':
+          $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1users/post/responses/201'
+        '400':
+          $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1users/post/responses/400'
+        '401':
+          $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1users/post/responses/401'
+        '403':
+          $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1users/post/responses/403'
+        '409':
+          $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1users/post/responses/409'
+        '503':
+          $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1users/post/responses/503'
+      x-required-permissions: [user:manage]
+  /api/v1/auth/account-setup:
+    post:
+      operationId: completeInitialAccountSetup
+      summary: Set an initial password using a one-time email token
+      tags: [IAM Authentication]
+      security: []
+      requestBody:
+        $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1auth~1account-setup/post/requestBody'
+      responses:
+        '200':
+          $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1auth~1account-setup/post/responses/200'
+        '400':
+          $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1auth~1account-setup/post/responses/400'
+        '409':
+          $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1auth~1account-setup/post/responses/409'
+        '429':
+          $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1auth~1account-setup/post/responses/429'
+  /api/v1/users/{user_id}/setup-email/resend:
+    post:
+      operationId: resendUserSetupEmail
+      summary: Resend initial account setup email
+      tags: [Users]
+      security:
+        - HumanAccessToken: []
+      parameters:
+        - $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1users~1%7Buser_id%7D~1setup-email~1resend/post/parameters/0'
+      responses:
+        '202':
+          $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1users~1%7Buser_id%7D~1setup-email~1resend/post/responses/202'
+        '401':
+          $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1users~1%7Buser_id%7D~1setup-email~1resend/post/responses/401'
+        '403':
+          $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1users~1%7Buser_id%7D~1setup-email~1resend/post/responses/403'
+        '404':
+          $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1users~1%7Buser_id%7D~1setup-email~1resend/post/responses/404'
+        '409':
+          $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1users~1%7Buser_id%7D~1setup-email~1resend/post/responses/409'
+        '503':
+          $ref: './iam-frontend.openapi.yaml#/paths/~1api~1v1~1users~1%7Buser_id%7D~1setup-email~1resend/post/responses/503'
+      x-required-permissions: [user:manage]
+
+components:
+  securitySchemes:
+    HumanAccessToken:
+      $ref: './iam-frontend.openapi.yaml#/components/securitySchemes/HumanAccessToken'
