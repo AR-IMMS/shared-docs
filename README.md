@@ -28,6 +28,9 @@ repository's architecture and runbook documentation.
 - [IAM frontend guide](guides/frontend/iam-frontend-implementation-guide.md)
   and [walkthrough](guides/frontend/iam-frontend-walkthrough.md) — IAM-specific
   additions to the shared guide.
+- [Account setup frontend guide](guides/frontend/account-setup-frontend-guide.md)
+  and [focused account setup contract](contracts/openapi/iam-account-setup.openapi.yaml)
+  — user invitation, initial password setup, and setup-email resend.
 - [Platform HTTP response guide](guides/frontend/platform-http-response-guide.md)
   — frontend handling of Core response envelopes and errors.
 - OpenAPI contracts and reusable HTTP schemas live in `contracts/openapi/`;
