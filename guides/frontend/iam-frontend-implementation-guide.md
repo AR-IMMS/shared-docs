@@ -52,6 +52,7 @@ This guide **inherits** the shared [Frontend implementation guide](frontend-impl
 - Explain that changing a role clears additional permissions. Show the server-returned user after a successful mutation.
 - Creating a user queues an account setup email. The response contains the user record, not a temporary password or setup token. Treat the response as confirmation that email was queued, not delivered.
 - Admin password-reset responses still contain a one-time temporary password. Display it once, clear it when the view closes, and keep it out of global state and browser storage.
+- Offer permanent account removal only to principals with `user:manage`. Call `DELETE /users/{user_id}` and treat `204` as success; prevent the current user from selecting their own account, and explain that the action cannot be undone. On `403`, `404`, or `409`, show the server response and refresh the directory. Audit and historical business records remain after removal.
 - On `409`, reload current server state and ask the user to review before retrying. The server protects the last active IT Admin and rejects certain self-administration changes.
 
 ## Initial account setup
