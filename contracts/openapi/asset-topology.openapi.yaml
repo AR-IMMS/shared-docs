@@ -157,6 +157,34 @@ paths:
         '409': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '503': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
 
+  /api/v1/asset-topology/assets/{asset_id}/unretire:
+    parameters:
+      - name: asset_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 128 }
+    post:
+      operationId: unretireAsset
+      summary: Restore a retired Asset to ACTIVE
+      description: Restores Asset lifecycle state to ACTIVE. The Node enrollment gate remains closed until a separately authorized gate operation opens it.
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [asset:manage]
+      x-required-role: IT_ADMIN
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '204': { description: Asset restored; no response body. }
+        '400': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '409': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '503': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+
   /api/v1/asset-topology/node-lifecycle-operations:
     get:
       operationId: listPendingNodeLifecycleOperations
@@ -610,6 +638,24 @@ paths:
             application/problem+json:
               schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/Problem }
 
+  /api/v1/asset-topology/rooms/{room_id}/unretire:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    post:
+      operationId: unretireRoom
+      summary: Restore a retired Room to ACTIVE
+      description: Restores the Room while preserving its identity, map, and layout revision. The Room must not have an active Rack placement.
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [asset:manage]
+      x-required-role: IT_ADMIN
+      responses:
+        '204': { description: Room restored; no response body. }
+        '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '409': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+
   /api/v1/asset-topology/rooms/{room_id}/map:
     parameters:
       - $ref: '#/components/parameters/RoomId'
@@ -748,6 +794,48 @@ paths:
         '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+
+  /api/v1/asset-topology/racks/{rack_id}/retire:
+    parameters:
+      - name: rack_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 128 }
+    post:
+      operationId: retireRack
+      summary: Retire an unplaced Rack
+      description: Retires a Rack only when it is unplaced from every Room and contains no placed Assets.
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [asset:manage]
+      x-required-role: IT_ADMIN
+      responses:
+        '204': { description: Rack retired; no response body. }
+        '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '409': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+
+  /api/v1/asset-topology/racks/{rack_id}/unretire:
+    parameters:
+      - name: rack_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 128 }
+    post:
+      operationId: unretireRack
+      summary: Restore a retired Rack to ACTIVE
+      description: Restores the Rack in an unplaced state; Rack and Asset placements must remain empty.
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [asset:manage]
+      x-required-role: IT_ADMIN
+      responses:
+        '204': { description: Rack restored; no response body. }
+        '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '409': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
 
   /api/v1/asset-topology/racks/{rack_id}/location:
     parameters:
@@ -1062,7 +1150,7 @@ components:
       properties:
         operation_id: { type: string }
         node_id: { type: string }
-        action: { type: string, enum: [RETIRE, UNMAP, ENTER_MAINTENANCE, EXIT_MAINTENANCE] }
+        action: { type: string, enum: [RETIRE, UNRETIRE, UNMAP, ENTER_MAINTENANCE, EXIT_MAINTENANCE] }
         stage: { type: string, enum: [GATE_CLOSE_PENDING, CORE_CHANGE_PENDING, COMMIT_PENDING_GATE_FINALIZE, ABORT_PENDING_GATE_RESTORE, COMPLETE] }
         error_code: { type: string }
         created_at: { type: string, format: date-time }
@@ -1195,11 +1283,12 @@ components:
         rotation: { type: integer, enum: [0, 90, 180, 270] }
     RackResponse:
       type: object
-      required: [id, name, u_capacity, location_label, current_location]
+      required: [id, name, u_capacity, status, location_label, current_location]
       properties:
         id: { type: string }
         name: { type: string, minLength: 1, maxLength: 128 }
         u_capacity: { type: integer, minimum: 1 }
+        status: { type: string, enum: [ACTIVE, RETIRED] }
         location_label: { type: [string, 'null'], description: Derived from the current location coordinates; null when unplaced. }
         current_location:
           {
