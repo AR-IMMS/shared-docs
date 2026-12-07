@@ -18,7 +18,7 @@ info:
     - SSE is used for one-way live updates from Core to clients.
     - SSE replay behavior is endpoint-specific. If replay is unavailable, clients
       should reconnect and refresh the current state through REST.
-    - gRPC is not part of this initial HTTP baseline.
+    - This baseline governs Core public HTTP only; internal Core–Fleet gRPC is defined in ../fleet-management/proto/arimms/fleet/v1/fleet.proto.
 
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 

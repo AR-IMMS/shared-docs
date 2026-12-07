@@ -1,5 +1,7 @@
 # AR-IMMS Shared Documentation
 
+> G01.2 Fleet integration: use the [canonical Fleet contract index](contracts/fleet-management/README.md); older Core enrollment materials are historical for this cutover.
+
 This repository contains documentation shared across AR-IMMS contributors and
 repositories. Repository-specific implementation details remain with their
 owning codebase.

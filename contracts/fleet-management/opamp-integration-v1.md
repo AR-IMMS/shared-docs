@@ -1,5 +1,7 @@
 # C04 — OpAMP Integration Profile: Fleet Manager ↔ Official Supervisor (v1 draft)
 
+> G01.2 uses the [C01 identity model](enrollment-identity-v1.md); historical evidence below does not override current Agent/Enrollment/Credential semantics. Native OpAMP transport is unchanged.
+
 **Status:** Architecture boundary **ACCEPTED**, pinned-runtime and mapping details **PROPOSED / TEST REQUIRED**.  
 **Protocol:** Unmodified native **OpAMP** over WSS (upstream spec); not an AR-IMMS REST/JSON protocol.  
 **Server:** AR-IMMS **Fleet Management Server**, our Go product using `opamp-go`; central fleet policy/persistence/session owner.  
@@ -70,7 +72,7 @@ The exact order of initial Hello/config exchange is governed by the native OpAMP
 
 - Identity/session: authenticate credential first; bind `instance_uid` only to authenticated `agent_id` using a controlled mapping. Duplicate UID across active unauthorized installations is a conflict, never silently remapped.
 - `agent_id` and `instance_uid` are separate identifiers. **PROPOSED implementation rule:** bind the first 16-byte UID only after credential verification; a reconnect must use that same UID. A changed UID conflicts; remapping is never implicit.
-- **PROPOSED implementation rule:** keep credential status and the optional UID on the same installation record. Conditional single-document binding and revocation updates provide an atomic order without a multi-document transaction. The callback checks status and UID for every message. A revoke that wins first denies the callback; a callback authorized before revocation may finish, and subsequent callbacks are denied. Immediate asynchronous socket termination remains an OPEN enforcement choice.
+- **G01.1 identity rule:** credential status and optional UID reside on the OpAMP credential record, separate from Agent and Enrollment. Authenticate exact scoped credential, expiry and active enrollment; use conditional UID binding and transactional enrollment/credential revocation. Subsequent callbacks and reconnects must reject revoked credentials; a callback already authorized may finish. Immediate asynchronous socket termination is G01.3 work, not G01.2 acceptance.
 - **VERIFIED LOCALLY AND IN HOSTED CI:** official Supervisor v0.160.0 kept its UID after restart with the same state directory and generated a different UID with a fresh directory. Hosted Ubuntu and Windows UID-continuity checks passed; reinstall, upgrade, and other state-loss behavior remain OPEN and are not inferred from the OpAMP UID field.
 - **PROPOSED recovery policy:** no automatic UID replacement after continuity loss. A future recovery operation must have separate authorization, audit, and an expected-current-UID condition. Such an operation is not implemented.
 - Remote configuration bytes/content hash are protocol fields; Fleet desired revision is **not** a protocol-provided revision. Persist immutable association of config hash and Fleet revision/publication ID. Canonicalization must match actual bytes sent.
@@ -101,7 +103,7 @@ sequenceDiagram
 
 - Connected-session config updates require a live notification/wakeup path in Fleet Management plus retry/reconciliation. `opamp-go` does not automatically watch the Core/Fleet database.
 - Core outage and Fleet outage are distinct. Local Collector may continue under last-working config, subject to explicit policy and pinned behavior.
-- Revocation commits first, closes matching WSS sessions and prevents future reconnect or policy delivery. It does **not automatically mean stop the Collector**. Exact live-session race and bounded enforcement required.
+- Revocation commits first and denies subsequent authenticated callbacks and reconnects. Immediate matching-session disconnect and policy delivery fencing are G01.3/later acceptance. It does **not automatically mean stop the Collector**. Exact live-session race and bounded enforcement required.
 - `accepted`, `published`, `reported applied`, `effective`, `Collector ready`, and `OTLP delivered` must remain distinguishable.
 
 ## Minimal tests
@@ -123,6 +125,6 @@ sequenceDiagram
 - O05: credential scope/rotation and revocation timing with existing online sessions; fallback during Fleet outage.
 - O06: exact Fleet session/auth persistence design and cross-system API credentials (outside protocol).
 
-## Fleet Manager identity implementation proposal (2026-11-21; not contract approval)
+## Historical Fleet Manager identity implementation snapshot (2026-11-21; superseded for current implementation status)
 
-The Fleet branch now contains Mongo-backed credential digest verification, one-time UID pinning, and `Application.Run` wiring for the OpAMP callback adapter and listener. `OPAMP_ENABLED` defaults to false; when enabled, startup still requires the Mongo verifier and mandatory authenticated callbacks, and non-loopback listeners require TLS. Credential provisioning/revocation endpoints, Core authorization, token expiry and rotation, and recovery/rebinding operations are not present, so production deployments must keep the listener disabled until those security prerequisites and C01/C04 decisions are resolved. Hosted UID continuity, Mongo binding/revocation, Ubuntu/Windows Go tests, and quality checks passed. A new application-level Mongo plus pinned Supervisor test passed locally under the race detector and covers actual `Application.Run` startup, readiness, authenticated UID binding, shutdown, listener-bind failure cleanup, and index-conflict startup failure. Hosted CI for this test remains pending. Neither test approves an automatic recovery/rebind policy.
+At that historical snapshot the Fleet branch contained Mongo-backed credential digest verification, one-time UID pinning, and `Application.Run` wiring for the OpAMP callback adapter and listener. `OPAMP_ENABLED` defaults to false; when enabled, startup still requires the Mongo verifier and mandatory authenticated callbacks, and non-loopback listeners require TLS. Credential provisioning/revocation endpoints, Core authorization, token expiry and rotation, and recovery/rebinding operations are not present, so production deployments must keep the listener disabled until those security prerequisites and C01/C04 decisions are resolved. Hosted UID continuity, Mongo binding/revocation, Ubuntu/Windows Go tests, and quality checks passed. A new application-level Mongo plus pinned Supervisor test passed locally under the race detector and covers actual `Application.Run` startup, readiness, authenticated UID binding, shutdown, listener-bind failure cleanup, and index-conflict startup failure. Hosted CI for this test remains pending. Neither test approves an automatic recovery/rebind policy.

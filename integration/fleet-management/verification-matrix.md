@@ -22,7 +22,20 @@ Hosted Windows Docker-dependent checks were skipped; Ubuntu ran live Docker,
 JetStream and profile/OTLP E2Es. Do not convert those skips into Windows PASS.
 PR-head race checks passed both OS; integration push race checks were skipped.
 
-## Required production acceptance
+## G01.2 required acceptance (not yet run)
+
+| Milestone | Observable result |
+|---|---|
+| Contract | Buf lint/build/generate; same shared revision, Go/TS compile, optional/enum/int64 roundtrip. |
+| gRPC + mTLS | Eight RPCs; Core certificate allowed; missing/wrong CA, wrong hostname and Ingress client rejected. |
+| Enrollment | Ordinary new Agent, targeted same-Agent/same-Node after revoke, wrong target/Node and ordinary reuse rejected; retry after lost create response preserves target. |
+| Exact generation | Status, Agent query, gate and signed event agree on Enrollment ID; stale unlink/event cannot touch newer generation; cross-transport close/complete replay uses same history. |
+| Native E2E | Actual Core → Fleet → Agent; recover original attempt, Supervisor WSS + OTLP delivery, revoke both credentials, re-enroll same Agent new enrollment; restart continuity. |
+| Cutover | No Core-only REST routes/clients; preserve Agent/Ingress HTTP; coordinated disposable DB/outbox/journal reset; CI Windows/Linux evidence. |
+
+G01.1 local tests reported PASS for Fleet/Mongo/official Supervisor; native cross-repo E2E and hosted CI still pending. No G01.2 result is claimed. Immediate live-session disconnect and advanced inventory/config are later goals.
+
+## Broader production acceptance (future goals)
 
 | Flow / concern | Required observable result | Contract | Production evidence |
 |---|---|---|---|

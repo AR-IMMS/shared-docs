@@ -6,9 +6,9 @@ info:
   description: |
     Draft reusable components for the Fleet Manager REST API.
 
-    This document does not define endpoint paths or approve payloads for
-    Core-to-Fleet or Agent-to-Fleet operations. Each boundary contract must
-    explicitly adopt the relevant components.
+    This reusable HTTP baseline does not define paths. Core-to-Fleet synchronous
+    calls use the G01.2 gRPC contract; Agent and Ingress HTTP are defined in
+    fleet-agent-http-v1.openapi.yaml. Native Restate is separate.
 
     Native OpAMP communication is outside this REST baseline.
 

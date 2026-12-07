@@ -1,5 +1,7 @@
 # Telemetry Agent handoff to Fleet Management
 
+> G01.2 current handoff: keep Agent exchange/recovery wire and `--re-enroll` unchanged; use targeted invitation from Core with persisted Agent ID. No gRPC client in Agent. Test strict JSON, lost response, restart, both scoped credentials and revoke/re-enroll on real Fleet/Core. Earlier PR #40 and migration statements below are historical, not G01.2 requirements.
+
 **Status:** Current Agent evidence plus ACCEPTED target boundaries.
 [Canonical contracts](../../contracts/fleet-management/README.md).
 [Architecture summary](../../architecture/fleet-management/overview.md).

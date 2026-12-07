@@ -27,10 +27,13 @@
 | --- | --- |
 | **Telemetry Agent** | Software installed on a monitored host or VM to manage its monitoring identity, configuration and supported integrations, and help supply telemetry. It is a non-human system actor. |
 | **Agent installation** | A particular installed instance of the Telemetry Agent with its own installation identity and lifecycle. |
-| **Agent enrollment** | The authorized process by which an installation registers with Core and obtains a persistent credential. |
-| **Agent binding** | The association of an Agent installation with a registered Node, with changes tracked according to the agent lifecycle. |
-| **Bootstrap token** | A short-lived, limited-use credential issued to authorize initial Agent enrollment for an eligible Node. It is not the Agent's long-term operating credential. |
-| **Agent configuration snapshot** | The desired monitoring configuration provided by Core for an Agent to validate, reconcile, and activate. The acceptance and activation rules are specified in integration contracts. |
+| **Agent identity** | Stable persisted `agent_id` registered as a first-class Fleet resource, independent of enrollment, credentials and session. |
+| **Enrollment ID** | Immutable Fleet-generated UUIDv4 for one authorized enrollment generation. |
+| **Credential ID** | Identifier of a scoped authentication credential; never the technical binding identity. |
+| **Agent enrollment** | An authorized Fleet registration generation for a stable Agent, producing an independent Enrollment ID and scoped credentials; Core authorizes Node association. |
+| **Agent binding** | Core business association with a Node; its technical Fleet binding references an Enrollment ID, not a Credential ID. |
+| **Bootstrap token** | A short-lived one-use Fleet invitation secret issued after Core authorizes an eligible Node. Ordinary invitation is new-Agent-only; targeted invitation authorizes the exact inactive existing Agent. It is not an operating credential. |
+| **Agent configuration snapshot** | The desired monitoring configuration owned by Fleet in Fleet-managed mode; Core supplies authorized intent and Supervisor applies configuration. The acceptance and activation rules are specified in integration contracts. |
 | **Integration** | An Agent-supported monitoring capability for a target or technology (such as Redis or PostgreSQL), typically contributing configuration to the collector. Not every integration is automatically discovered or available on every platform. |
 | **Collector** | The OpenTelemetry Collector runtime that receives, processes, and exports supported telemetry as the Agent's data plane. It is distinct from the Agent's control plane. |
 | **Exporter** | A component exposing or exporting telemetry for collection or delivery. Its exact role depends on the monitoring integration; it is not synonymous with the Telemetry Agent or Collector. |

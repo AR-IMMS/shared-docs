@@ -1,5 +1,7 @@
 # C03 — Agent Identity, Inventory, Capabilities & Health Observations (v1 draft)
 
+> G01.2 implements basic trust/identity reads only via [Fleet gRPC](grpc-contract-v1.md). Observation/reporting schemas here remain future proposals (G01.3–G01.6); credential scope for reports is not granted by enrollment alone.
+
 **Status:** Agent→Fleet **authenticated HTTPS REST accepted**; message fields, cadence, authentication and state projection **PROPOSED / OPEN**.  
 **Owners:** Agent owns local evidence generation and source completeness; **Fleet Manager** stores fleet observations/freshness; **Core** owns verified Asset/Topology; **Official OpAMP Supervisor** reports its own protocol/runtime status directly to Fleet.
 

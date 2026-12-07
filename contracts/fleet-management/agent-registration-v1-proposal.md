@@ -1,5 +1,7 @@
 # Agent Registration v1 — Shared Review Proposal
 
+> **SUPERSEDED for G01.2.** Historical review/evidence only. Do not implement its REST endpoints, one-credential schema, or migration proposal. Use [current contract index](README.md).
+
 **Status: PROPOSED, not approved.** Architecture ownership is accepted; wire details need Core, Fleet, and Agent agreement. This covers enrollment and credential handoff. It does not claim telemetry delivery.
 
 ## Ownership

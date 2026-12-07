@@ -1,7 +1,7 @@
 # C02 — Fleet Configuration Management (v1 draft)
 
 **Status:** Core typed-intent boundary and Fleet authority **ACCEPTED**; intent kinds, schemas and merge/publication behavior **PROPOSED / OPEN**.  
-**Parties:** Operator→Core, Core→Fleet Management Server (internal HTTPS), Fleet→official Supervisor (native OpAMP), Supervisor→Collector.  
+**Parties:** Operator→Core, Core→Fleet Management Server (future gRPC contract; G02, not G01.2), Fleet→official Supervisor (native OpAMP), Supervisor→Collector.
 **Owners:** Core = IAM/business authorization and business audit; Fleet = monitoring policy, desired revisions, rendering, publication, observed outcomes and execution audit; Supervisor = config composition/application/rollback; Collector = data plane.
 
 ## Responsibilities and state model
@@ -46,7 +46,9 @@ sequenceDiagram
     Fleet-->>Core: Desired vs published vs observed state
 ```
 
-## Proposed Core→Fleet operation (NOT final OpenAPI)
+## Historical illustrative Core→Fleet operation (not an implementation contract)
+
+The following HTTP-shaped payloads illustrate configuration intent only. Define actual future gRPC RPCs in G02; do not implement these REST paths or add RPCs during G01.2.
 
 `POST /internal/v1/fleet/configuration-intents`
 

@@ -29,7 +29,9 @@ execution audit correlate by operation IDs.
 ```mermaid
 flowchart LR
     User[Operator] --> Core[Core Backend]
-    Core <-->|Authenticated management API| Fleet[Fleet Management Server]
+    Core <-->|gRPC mTLS| Fleet[Fleet Management Server]
+    Core <-->|Native durable workflows and signed events| Restate[Restate]
+    Restate <--> Fleet
     Agent[Telemetry Agent] -->|Enrollment and observations| Fleet
     Agent -->|Provision and contain| Sup[Official OpAMP Supervisor]
     Fleet <-->|Native OpAMP WSS| Sup
@@ -59,19 +61,14 @@ Duplicate host fingerprints never automatically merge installations. Copied
 installation state/credentials require explicit collision handling. Core owns
 confirmed business topology; Agent/Fleet evidence cannot silently establish it.
 Supervisor instance_uid is a protocol identity bound to an authenticated
-installation, not a credential; its exact mapping remains OPEN.
+Agent through its scoped credential, not a credential itself. The first UID is pinned; no automatic remap. [C01](../../contracts/fleet-management/enrollment-identity-v1.md) governs Agent, Enrollment and Credential separation. Technical binding uses Enrollment ID; Core business binding is separate.
 
 See [C01](../../contracts/fleet-management/enrollment-identity-v1.md) and
 [C03](../../contracts/fleet-management/inventory-health-v1.md) for canonical rules.
 
-## Migration and evidence
+## G01.2 cutover and evidence
 
-Preserve three distinguishable states: legacy Agent-managed Collector,
-current Core-backed Supervisor-managed Collector, and target Fleet-backed
-Supervisor-managed Collector. Supervisor.Enabled selects lifecycle ownership,
-not configuration authority. Keep current writers operational until approved
-Fleet composition, enrollment and migration prerequisites pass. Exactly one
-Collector lifecycle owner may run per installation.
+Use the [communication contract](../../contracts/fleet-management/communication-config-v1.md) and [contract index](../../contracts/fleet-management/README.md). G01.2 is a coordinated development cutover: no dual Core–Fleet transport/version, no identity migration/backfill. Do not delete retained data automatically. The historical local/Core-backed Collector modes are not additional G01.2 implementation targets; preserve one Collector lifecycle owner and unchanged Agent HTTP behavior.
 
 Agent-managed Windows Exporter, Libre Hardware Monitor and Node Exporter,
 CLI compatibility, SQLite history, protected secrets and Operations safety remain
@@ -85,6 +82,6 @@ See the [verification matrix](../../integration/fleet-management/verification-ma
 ## Proposed and open work
 
 PROPOSED payloads and endpoints require owner approval. OPEN items include auth
-scope/rotation, UID mapping, composition/component ownership, migration, retry and
-retention policy. Resolve them in C01–C04, not in this overview. Remote package
+rotation, authorized UID replacement, composition/component ownership and future
+reporting/retention policy. Resolve them in C01–C04, not in this overview. Remote package
 updates and OpAMP Collector restart commands are deferred baseline capabilities.

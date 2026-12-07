@@ -1,10 +1,12 @@
 # Fleet Management implementation roadmap
 
+> The original B+ checkpoints below are historical planning. For G01.2 use the following order: freeze shared contracts and generation/config, implement Fleet technical identity and gRPC, implement Core adapter and durable replay, align native Restate/event, then run real native E2E and remove Core-only REST. G01.3–G01.6 extend visibility; G02 covers remote configuration. No migration or legacy coexistence is required for disposable G01.2 dev state.
+
 **Status:** PROPOSED implementation sequence under ACCEPTED B+ ownership.
 [Contracts are authoritative](../../contracts/fleet-management/README.md);
 this roadmap does not approve their draft wire details.
 
-## Small implementation checkpoints
+## Historical small implementation checkpoints (not G01.2 execution order)
 
 | Order | Deliverable | Dependencies / decision gate | Acceptance |
 |---|---|---|---|
@@ -32,7 +34,7 @@ events are wakeups, not the sole record of work. Select atomicity mechanisms
 appropriate to the actual database deployment; do not assume standalone MongoDB
 supports multi-document transactions or change streams.
 
-## Cutover prerequisites
+## Historical configuration cutover prerequisites (not G01.2)
 
 - Owner-approved enrollment/authentication, OpAMP binding and configuration contracts.
 - Verified pinned local/remote/fallback composition, component IDs, secret handling
