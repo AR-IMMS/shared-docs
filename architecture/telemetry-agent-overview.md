@@ -1,5 +1,7 @@
 # Telemetry Agent Architecture Overview
 
+> **Historical 2026-10-30 implementation overview.** G01.2 Fleet-managed enrollment and ownership are governed by [Fleet architecture](fleet-management/overview.md) and [C01](../contracts/fleet-management/enrollment-identity-v1.md); Core-backed enrollment/snapshot examples below are not the G01.2 target.
+
 **Status:** Implementation overview for the AR-IMMS Telemetry Agent. Current-code status below was checked on 30 October 2026. Target responsibilities refer to the accepted Agent architecture v0.1.4 document in the Agent repository; that local design document is maintained separately from this shared repository.
 
 ## Purpose and boundary

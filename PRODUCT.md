@@ -193,7 +193,7 @@ Use the following **existing paths** as entry points; do not treat future docume
 | Flow 02 — Agent Registration      | [`business/flow-02-agent-registration-business.md`](business/flow-02-agent-registration-business.md) |
 | Telemetry Agent overview          | [`architecture/telemetry-agent-overview.md`](architecture/telemetry-agent-overview.md)               |
 | Agent enrollment API              | [`contracts/openapi/agent-enrollment.openapi.yaml`](contracts/openapi/agent-enrollment.openapi.yaml) |
-| Core–Agent enrollment integration | [`integration/telemetry-agent-core-enrollment.md`](integration/telemetry-agent-core-enrollment.md)   |
+| Fleet enrollment and integration | [`contracts/fleet-management/README.md`](contracts/fleet-management/README.md) |
 | Engineering policy                | [`engineering/AI_CODING_POLICY.md`](engineering/AI_CODING_POLICY.md)                                 |
 
 **Documentation gaps:** dedicated business-flow documents for Monitoring & Anomaly Detection (03), Ticket Management (04), and Incident-driven Maintenance with AI/AR Support (05) are planned but not present in the supplied shared-docs tree. Future system-level architecture and configuration/reporting contracts likewise require review before being linked here.

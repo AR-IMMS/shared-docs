@@ -1,3 +1,4 @@
+# SUPERSEDED for G01.2; historical only. See ../fleet-management/README.md and fleet-agent-http-v1.openapi.yaml.
 openapi: 3.1.0
 info:
   title: AR-IMMS Agent Enrollment API
@@ -16,6 +17,7 @@ info:
     The request and success response shapes are stable v1. A matching retry within
     24 hours returns the committed result and credential after Core verifies the
     original bootstrap token and immutable request fingerprint.
+x-contract-status: SUPERSEDED-G01.2
 servers:
   - url: https://core.example.com
     description: Example deployment; configure a trusted Core origin in production

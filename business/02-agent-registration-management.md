@@ -1,9 +1,11 @@
 # Business Flow 02 — Telemetry Agent Registration & Management
 
+> **G01.2 update:** business goals and Node eligibility remain; the original Core-backed wire/credential mechanics below are historical. The target is Core-authorized Fleet invitation, Agent→Fleet HTTPS exchange/recovery, signed event to Core, and exact-enrollment unlink via Restate. Targeted re-enrollment reuses Agent ID only on the same Node after revocation. [C01 and contract index](../contracts/fleet-management/README.md) supersede the old route and ownership descriptions.
+
 > **Document type:** Shared business-flow baseline<br>
 > **Status:** Revised business baseline · 2026-11-08 (source-code verification pending)<br>
 > **Ownership:** Cross-team business specification (`docs/shared`)<br>
-> **Related contract:** `contracts/openapi/agent-enrollment.openapi.yaml` (OpenAPI v0.1.0)
+> **Related contract:** [Fleet contract index](../contracts/fleet-management/README.md); original Core enrollment OpenAPI is historical.
 
 ## 1. Objective and boundaries
 

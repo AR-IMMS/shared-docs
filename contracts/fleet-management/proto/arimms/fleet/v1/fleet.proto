@@ -1,0 +1,211 @@
+syntax = "proto3";
+
+package arimms.fleet.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/AR-IMMS/fleet-manager/internal/gen/fleet/v1;fleetv1";
+
+// Internal unary API for Core Backend over mTLS. The authenticated Core
+// service identity is derived from TLS, never from a request field.
+// Restate lifecycle handlers remain a separate durable transport.
+// Unless explicitly optional, application-level validation requires meaningful
+// field values; proto3 itself does not enforce these requirements.
+service FleetService {
+  // Creates or replays an authorized pending invitation.
+  rpc CreateInvitation(CreateInvitationRequest)
+      returns (CreateInvitationResponse);
+
+  // Cancels an unconsumed invitation without revoking an enrollment.
+  rpc CancelInvitation(CancelInvitationRequest)
+      returns (CancelInvitationResponse);
+
+  // Returns the secret-free historical result of an enrollment operation.
+  rpc GetEnrollmentOperation(GetEnrollmentOperationRequest)
+      returns (GetEnrollmentOperationResponse);
+
+  // Returns the registered Agent and its representative enrollment.
+  rpc GetAgent(GetAgentRequest)
+      returns (GetAgentResponse);
+
+  // Returns one representative per registered Agent, not credential rows.
+  rpc ListAgents(ListAgentsRequest)
+      returns (ListAgentsResponse);
+
+  // Resolves the sole active enrollment on a Node. No match is NOT_FOUND;
+  // multiple matches are a data-integrity violation, never an arbitrary pick.
+  rpc GetActiveAgentByNode(GetActiveAgentByNodeRequest)
+      returns (GetActiveAgentByNodeResponse);
+
+  // Fences new invitations and exchanges, acquires operation ownership,
+  // and captures the original gate state and active enrollment snapshot.
+  // Identical replay returns the original snapshot without reacquiring ownership.
+  rpc CloseEnrollmentGate(CloseEnrollmentGateRequest)
+      returns (CloseEnrollmentGateResponse);
+
+  // Commits or compensates the acquired gate transition, verifies ownership
+  // and version, and releases ownership. The target state is OPEN or CLOSED;
+  // COMPLETED is an operation outcome, not a gate state.
+  rpc CompleteEnrollmentGate(CompleteEnrollmentGateRequest)
+      returns (CompleteEnrollmentGateResponse);
+}
+
+// Public operation vocabulary; stored REDEEMED maps to EXCHANGED.
+enum EnrollmentOperationStatus {
+  ENROLLMENT_OPERATION_STATUS_UNSPECIFIED = 0;
+  ENROLLMENT_OPERATION_STATUS_PENDING = 1;
+  ENROLLMENT_OPERATION_STATUS_EXCHANGED = 2;
+  ENROLLMENT_OPERATION_STATUS_CANCELLED = 3;
+  ENROLLMENT_OPERATION_STATUS_EXPIRED = 4;
+}
+
+// Enrollment trust state, independent of connection health or token expiry.
+// UNKNOWN means a registered Agent has no representative enrollment.
+enum TrustStatus {
+  TRUST_STATUS_UNSPECIFIED = 0;
+  TRUST_STATUS_ACTIVE = 1;
+  TRUST_STATUS_REVOKED = 2;
+  TRUST_STATUS_UNKNOWN = 3;
+}
+
+enum GateState {
+  GATE_STATE_UNSPECIFIED = 0;
+  GATE_STATE_OPEN = 1;
+  GATE_STATE_CLOSED = 2;
+}
+
+message CreateInvitationRequest {
+  // Stable Core business operation ID; nonempty, at most 128 characters.
+  string operation_id = 1;
+  // Core-owned Node reference; nonempty and without surrounding whitespace.
+  string node_id = 2;
+  // Core-authenticated human/service actor; 1..128 characters, not TLS identity.
+  string actor_id = 3;
+  // 16..128 characters. Scoped to authenticated Core service identity.
+  string idempotency_key = 4;
+  // Absent uses Fleet default; explicit value 60..86400 and within server max.
+  optional uint32 requested_ttl_seconds = 5;
+  // Absent: a new Agent ID only. Present: exact registered Agent with no
+  // active enrollment and a latest revoked enrollment on this same Node.
+  // Must be a canonical lowercase UUID; present empty is invalid.
+  optional string target_agent_id = 6;
+}
+
+message CreateInvitationResponse {
+  string operation_id = 1;
+  string invitation_id = 2;
+  string node_id = 3;
+  // PENDING on success, including eligible idempotent replay.
+  EnrollmentOperationStatus status = 4;
+  // Sensitive. Only this RPC returns the invitation secret. An eligible
+  // pending replay returns the same token; never log or trace this field.
+  string invitation_token = 5;
+  google.protobuf.Timestamp expires_at = 6;
+}
+
+message CancelInvitationRequest {
+  string invitation_id = 1;
+  string operation_id = 2;
+}
+
+// Repeated cancellation of the same cancelled/expired invitation succeeds;
+// an exchanged invitation cannot be cancelled.
+message CancelInvitationResponse {}
+
+message GetEnrollmentOperationRequest {
+  string operation_id = 1;
+}
+
+message GetEnrollmentOperationResponse {
+  EnrollmentOperation operation = 1;
+}
+
+message EnrollmentOperation {
+  string operation_id = 1;
+  string invitation_id = 2;
+  string node_id = 3;
+  EnrollmentOperationStatus status = 4;
+  // Both fields present exactly when status is EXCHANGED. They identify
+  // the historical exchange, even if the Agent later re-enrolls or is revoked.
+  optional string agent_id = 5;
+  optional string enrollment_id = 6;
+}
+
+message GetAgentRequest {
+  // Canonical lowercase UUID, stable across authorized re-enrollment.
+  string agent_id = 1;
+}
+
+message GetAgentResponse {
+  AgentView agent = 1;
+}
+
+message AgentView {
+  string agent_id = 1;
+  // Active enrollment, otherwise latest revoked enrollment. Absent for UNKNOWN.
+  // Enrollment ID is a UUIDv4 and replaces credential ID as Fleet binding identity.
+  optional string enrollment_id = 2;
+  // Node associated with the representative enrollment, if any.
+  optional string node_id = 3;
+  TrustStatus trust_status = 4;
+}
+
+message ListAgentsRequest {
+  // Exclusive Agent ID cursor from the previous page; omit for first page.
+  optional string cursor = 1;
+  // Absent defaults to 20; allowed 1..50.
+  optional uint32 limit = 2;
+  // Filters the representative enrollment's Node reference.
+  optional string node_id = 3;
+  // Absent means all trust states. Only ACTIVE and REVOKED are valid filters.
+  optional TrustStatus trust_status = 4;
+}
+
+message ListAgentsResponse {
+  // Ascending agent_id order; no duplicate Agents within a page.
+  repeated AgentView items = 1;
+  // Present only if additional matching rows exist; last returned Agent ID.
+  optional string next_cursor = 2;
+}
+
+message GetActiveAgentByNodeRequest {
+  string node_id = 1;
+}
+
+message GetActiveAgentByNodeResponse {
+  // Must be ACTIVE, with node_id equal to request and enrollment_id present.
+  AgentView agent = 1;
+}
+
+message CloseEnrollmentGateRequest {
+  string node_id = 1;
+  string operation_id = 2;
+}
+
+// Immutable snapshot captured when a gate operation acquires ownership.
+message ActiveEnrollment {
+  string agent_id = 1;
+  string enrollment_id = 2;
+}
+
+message CloseEnrollmentGateResponse {
+  string node_id = 1;
+  string operation_id = 2;
+  // Positive fencing version, <= 9007199254740991 for existing JS workflows.
+  int64 gate_version = 3;
+  GateState previous_state = 4;
+  // Absent if no active enrollment existed at acquisition time.
+  ActiveEnrollment active_enrollment = 5;
+}
+
+message CompleteEnrollmentGateRequest {
+  string node_id = 1;
+  string operation_id = 2;
+  // Exact version returned by CloseEnrollmentGate.
+  int64 gate_version = 3;
+  // Desired final gate state. UNSPECIFIED is invalid.
+  GateState state = 4;
+}
+
+// Identical replay succeeds; changed state, version or ownership conflicts.
+message CompleteEnrollmentGateResponse {}

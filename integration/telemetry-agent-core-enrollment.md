@@ -1,5 +1,7 @@
 # Telemetry Agent ↔ Core Enrollment Integration
 
+> **Historical Core-backed enrollment (superseded for G01.2).** For Fleet enrollment, targeted re-enrollment and unchanged Agent HTTPS see [C01](../contracts/fleet-management/enrollment-identity-v1.md). This old flow is not an implementation target.
+
 ## Readiness boundary
 
 Core implements bootstrap-token issuance, Agent enrollment and recovery, and Admin binding revocation. The `agentBearer` scheme is reserved for future Agent-authenticated Core operations; no production operation in the current contract accepts an Agent credential.
