@@ -144,3 +144,9 @@ Never mark `delivery_evidence=PRESENT` because a heartbeat is present or Collect
 - H04: host fingerprint derivation/privacy/hash salt scope; OS-specific detection source evidence and clone conflict policy.
 - H05: explicit Node UID, physical/VM parent and Kubernetes metadata mapping to Core topology with provenance.
 - H06: fleet projections/status enums, evidence expiry and delivery verification source.
+
+## G01 native shipping subset (proposed scope amendment)
+
+Ship only the native Supervisor OpAMP report projection described in [Fleet gRPC](grpc-contract-v1.md). This is not full host inventory, Agent health or OTLP delivery health. The HTTP observation envelope and other broader C03 kinds above remain proposals, not implemented contracts. Native reported descriptions, health and capability facts are persisted as bounded last-known evidence per enrollment, with freshness at read time. No raw effective configuration, resource inventory, host health inference, session history or observation history is exposed.
+
+Core public routes use Agent and Asset Association vocabulary. The business association ID remains distinct from Fleet enrollment ID. Core association history is read by Agent ID including revoked records. Core's existing immutable audit feed exposes completed enrollment synchronization and revocation through an Agent ID filter (requires audit:read); this is not a comprehensive Fleet security audit. Same-Node targeted re-enrollment policy remains unchanged.

@@ -148,6 +148,8 @@ message AgentView {
   // Node associated with the representative enrollment, if any.
   optional string node_id = 3;
   TrustStatus trust_status = 4;
+  // Management evidence only; does not prove host or OTLP health.
+  AgentInventory inventory = 5;
 }
 
 message ListAgentsRequest {
@@ -159,6 +161,10 @@ message ListAgentsRequest {
   optional string node_id = 3;
   // Absent means all trust states. Only ACTIVE and REVOKED are valid filters.
   optional TrustStatus trust_status = 4;
+  // Case-insensitive literal substring of Agent ID or reported hostname.
+  optional string search = 5;
+  optional ConnectivityStatus connectivity_status = 6;
+  optional ReportedHealthStatus health_status = 7;
 }
 
 message ListAgentsResponse {
@@ -209,3 +215,68 @@ message CompleteEnrollmentGateRequest {
 
 // Identical replay succeeds; changed state, version or ownership conflicts.
 message CompleteEnrollmentGateResponse {}
+
+// Independent evidence dimensions; UNSPECIFIED is not a valid projection.
+enum ConnectivityStatus {
+  CONNECTIVITY_STATUS_UNSPECIFIED = 0;
+  CONNECTIVITY_STATUS_UNKNOWN = 1;
+  CONNECTIVITY_STATUS_ONLINE = 2;
+  CONNECTIVITY_STATUS_OFFLINE = 3;
+}
+enum ReportedHealthStatus {
+  REPORTED_HEALTH_STATUS_UNSPECIFIED = 0;
+  REPORTED_HEALTH_STATUS_UNKNOWN = 1;
+  REPORTED_HEALTH_STATUS_HEALTHY = 2;
+  REPORTED_HEALTH_STATUS_UNHEALTHY = 3;
+}
+enum EvidenceFreshness {
+  EVIDENCE_FRESHNESS_UNSPECIFIED = 0;
+  EVIDENCE_FRESHNESS_UNKNOWN = 1;
+  EVIDENCE_FRESHNESS_FRESH = 2;
+  EVIDENCE_FRESHNESS_STALE = 3;
+}
+enum CapabilitySupport {
+  CAPABILITY_SUPPORT_UNSPECIFIED = 0;
+  CAPABILITY_SUPPORT_UNKNOWN = 1;
+  CAPABILITY_SUPPORT_SUPPORTED = 2;
+  CAPABILITY_SUPPORT_UNSUPPORTED = 3;
+}
+message AgentConnectivity {
+  ConnectivityStatus status = 1;
+  google.protobuf.Timestamp connected_at = 2;
+  google.protobuf.Timestamp last_seen_at = 3;
+  google.protobuf.Timestamp disconnected_at = 4;
+}
+message AgentRuntime {
+  string hostname = 1;
+  string os = 2;
+  string architecture = 3;
+  string service_name = 4;
+  string service_version = 5;
+  google.protobuf.Timestamp observed_at = 6;
+  EvidenceFreshness freshness = 7;
+}
+message AgentReportedHealth {
+  // UNKNOWN when absent, stale, or not currently authorized.
+  ReportedHealthStatus status = 1;
+  ReportedHealthStatus last_reported_status = 2;
+  google.protobuf.Timestamp observed_at = 3;
+  EvidenceFreshness freshness = 4;
+}
+message AgentCapability {
+  CapabilitySupport support = 1;
+  bool server_enabled = 2;
+  bool available = 3;
+}
+message AgentCapabilities {
+  AgentCapability health_reporting = 1;
+  AgentCapability remote_configuration = 2;
+  google.protobuf.Timestamp observed_at = 3;
+  EvidenceFreshness freshness = 4;
+}
+message AgentInventory {
+  AgentConnectivity connectivity = 1;
+  AgentRuntime runtime = 2;
+  AgentReportedHealth health = 3;
+  AgentCapabilities capabilities = 4;
+}
