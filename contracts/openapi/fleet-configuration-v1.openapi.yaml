@@ -1,0 +1,1301 @@
+openapi: 3.0.3
+info:
+  title: AR-IMMS Fleet Configuration, Rollout & Operations API
+  version: 1.0.0
+  description: |
+    Public REST API exposed by `core-backend` (NestJS) for the Frontend UI to
+    browse OTel Collector components/templates, compile 1-way Composer graphs into
+    immutable validated revisions, assign/deploy configurations to Linux & Windows
+    Fleet agents, inspect runtime/diagnostics, capture live snapshots, and trigger
+    native OpAMP Collector restarts.
+
+    All mutations requiring idempotency accept/require `Idempotency-Key`.
+    Errors follow RFC 7807 (`application/problem+json`).
+servers:
+  - url: /
+    description: Core-Backend API Gateway
+
+tags:
+  - name: Catalog & Templates
+  - name: Composer & Revisions
+  - name: Rollout & Policies
+  - name: Operations & Diagnostics
+  - name: Runtime & Compatibility
+  - name: Enrollment & Audit
+
+security:
+  - BearerAuth: []
+
+paths:
+  /api/v1/fleet/catalog/components:
+    get:
+      tags: [Catalog & Templates]
+      summary: List curated OTel Collector components and JSON schemas
+      description: Requires scope `fleet:read`.
+      parameters:
+        - name: kind
+          in: query
+          schema:
+            type: string
+            enum: [receiver, processor, exporter]
+      responses:
+        "200":
+          description: Curated component catalog
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogComponentsResponse"
+        "401":
+          $ref: "#/components/responses/ProblemError"
+        "501":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/templates:
+    get:
+      tags: [Catalog & Templates]
+      summary: List integration starter templates
+      description: Requires scope `fleet:read`.
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated list of starter templates
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedTemplatesResponse"
+
+  /api/v1/fleet/templates/{templateId}/instantiate:
+    post:
+      tags: [Catalog & Templates]
+      summary: Instantiate a template into an independent draft (Copy-on-Create)
+      description: Requires scope `fleet:config:write`.
+      parameters:
+        - name: templateId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                params:
+                  type: object
+                  additionalProperties: true
+      responses:
+        "200":
+          description: Draft JSON and YAML preview
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [draft_json, raw_yaml_preview]
+                properties:
+                  draft_json:
+                    $ref: "#/components/schemas/ComposerGraph"
+                  raw_yaml_preview:
+                    type: string
+        "404":
+          $ref: "#/components/responses/ProblemError"
+        "501":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/composer/compile:
+    post:
+      tags: [Composer & Revisions]
+      summary: Compile 1-way Composer JSON graph into Native OTel YAML & Revision
+      description: |
+        Requires scope `fleet:config:write`.
+        - `dry_run: true`: returns `200 OK` with compiled YAML and `required_components` without persisting.
+        - `dry_run: false` (default): runs SecretGuard (`${env:...}`) + `otelcol validate` and persists an immutable SHA-256 deduplicated revision (`201 Created`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ComposeRevisionRequest"
+      responses:
+        "200":
+          description: Dry-run compilation & validation result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComposeDryRunResponse"
+        "201":
+          description: Persisted immutable revision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevisionResponse"
+        "400":
+          $ref: "#/components/responses/ProblemError"
+        "409":
+          $ref: "#/components/responses/ProblemError"
+        "501":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/revisions:
+    post:
+      tags: [Composer & Revisions]
+      summary: Create immutable Config Revision from Raw OTel YAML
+      description: Requires scope `fleet:config:write`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [raw_yaml]
+              properties:
+                raw_yaml:
+                  type: string
+                description:
+                  type: string
+      responses:
+        "201":
+          description: Created revision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevisionResponse"
+        "400":
+          $ref: "#/components/responses/ProblemError"
+        "409":
+          $ref: "#/components/responses/ProblemError"
+    get:
+      tags: [Composer & Revisions]
+      summary: List Config Revisions
+      description: Requires scope `fleet:read`.
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - name: source
+          in: query
+          schema:
+            type: string
+            enum: [RAW_YAML, COMPOSER]
+      responses:
+        "200":
+          description: Paginated revisions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedRevisionsResponse"
+
+  /api/v1/fleet/revisions/{revisionId}:
+    get:
+      tags: [Composer & Revisions]
+      summary: Get Config Revision details
+      description: Requires scope `fleet:read`.
+      parameters:
+        - $ref: "#/components/parameters/RevisionIdParam"
+      responses:
+        "200":
+          description: Revision detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevisionResponse"
+        "404":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/revisions/validate:
+    post:
+      tags: [Composer & Revisions]
+      summary: Dry-run SecretGuard and native Collector validation on Raw OTel YAML
+      description: Requires scope `fleet:config:write`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [raw_yaml]
+              properties:
+                raw_yaml:
+                  type: string
+      responses:
+        "200":
+          description: Validation result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [valid, required_components, diagnostics]
+                properties:
+                  valid:
+                    type: boolean
+                  required_components:
+                    type: array
+                    items:
+                      type: string
+                  diagnostics:
+                    type: array
+                    items:
+                      type: string
+        "409":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/invitations:
+    post:
+      tags: [Enrollment & Audit]
+      summary: Create Fleet enrollment invitation token
+      description: |
+        Generates a single-use G01 enrollment invitation token for `agentctl enroll`.
+        Requires scope `fleet:enrollment:write` (or `agent:manage`).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [node_id]
+              properties:
+                node_id:
+                  type: string
+                  format: uuid
+                ttl_seconds:
+                  type: integer
+      responses:
+        "201":
+          description: Invitation created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invitation_id, invitation_token, node_id, expires_at]
+                properties:
+                  invitation_id:
+                    type: string
+                  invitation_token:
+                    type: string
+                  node_id:
+                    type: string
+                    format: uuid
+                  expires_at:
+                    type: string
+                    format: date-time
+
+  /api/v1/fleet/agents/{agentId}/runtime:
+    get:
+      tags: [Runtime & Compatibility]
+      summary: Get live Agent runtime metadata, OS, capabilities and AvailableComponents
+      description: Requires scope `fleet:read`.
+      parameters:
+        - $ref: "#/components/parameters/AgentIdParam"
+      responses:
+        "200":
+          description: Agent runtime snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentRuntimeResponse"
+        "404":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/agents/{agentId}/compatibility-check:
+    post:
+      tags: [Runtime & Compatibility]
+      summary: Check whether an Agent supports all required components of a revision
+      description: Requires scope `fleet:read`.
+      parameters:
+        - $ref: "#/components/parameters/AgentIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision_id:
+                  type: string
+                  format: uuid
+                required_components:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        "200":
+          description: Compatibility result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [compatible, reason, missing]
+                properties:
+                  compatible:
+                    type: boolean
+                  reason:
+                    type: string
+                  missing:
+                    type: array
+                    items:
+                      type: string
+
+  /api/v1/fleet/agents/{agentId}/assignment:
+    get:
+      tags: [Rollout & Policies]
+      summary: Get single-agent config assignment and convergence state
+      description: Requires scope `fleet:read`.
+      parameters:
+        - $ref: "#/components/parameters/AgentIdParam"
+      responses:
+        "200":
+          description: Current assignment state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Assignment"
+        "404":
+          $ref: "#/components/responses/ProblemError"
+    put:
+      tags: [Rollout & Policies]
+      summary: Assign a validated revision to a single Agent (MANUAL)
+      description: |
+        Requires scope `fleet:rollout:execute`. Supports both `linux` and `windows` agents.
+        Pushes `$REMOTE_CONFIG` via OpAMP and transitions state `DESIRED -> RECEIVED -> APPLYING -> APPLIED -> EFFECTIVE`.
+      parameters:
+        - $ref: "#/components/parameters/AgentIdParam"
+        - $ref: "#/components/parameters/IdempotencyKeyParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision_id]
+              properties:
+                revision_id:
+                  type: string
+                  format: uuid
+      responses:
+        "202":
+          description: Assignment accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [assignment]
+                properties:
+                  assignment:
+                    $ref: "#/components/schemas/Assignment"
+        "409":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/agents/{agentId}/assignment/rollback:
+    post:
+      tags: [Rollout & Policies]
+      summary: Rollback Agent to previous_revision_id or an explicit target_revision_id
+      description: Requires scope `fleet:rollout:execute`.
+      parameters:
+        - $ref: "#/components/parameters/AgentIdParam"
+        - $ref: "#/components/parameters/IdempotencyKeyParam"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                target_revision_id:
+                  type: string
+                  format: uuid
+      responses:
+        "202":
+          description: Rollback accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [assignment]
+                properties:
+                  assignment:
+                    $ref: "#/components/schemas/Assignment"
+        "409":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/agents/{agentId}/assignment/manual-lock:
+    delete:
+      tags: [Rollout & Policies]
+      summary: Release MANUAL ownership lock so Policy can reconcile the Agent
+      description: Requires scope `fleet:rollout:execute`.
+      parameters:
+        - $ref: "#/components/parameters/AgentIdParam"
+      responses:
+        "200":
+          description: Manual lock released
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Assignment"
+
+  /api/v1/fleet/deployments:
+    post:
+      tags: [Rollout & Policies]
+      summary: Create bulk deployment to a snapshot list of target_agent_ids
+      description: Requires scope `fleet:rollout:execute`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision_id, target_agent_ids]
+              properties:
+                revision_id:
+                  type: string
+                  format: uuid
+                target_agent_ids:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                force_override:
+                  type: boolean
+                  default: false
+      responses:
+        "202":
+          description: Deployment started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeploymentSummary"
+    get:
+      tags: [Rollout & Policies]
+      summary: List bulk deployments
+      description: Requires scope `fleet:read`.
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - name: status
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated deployments
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedDeploymentsResponse"
+
+  /api/v1/fleet/deployments/{deploymentId}:
+    get:
+      tags: [Rollout & Policies]
+      summary: Get deployment summary and per-agent target statuses
+      description: Requires scope `fleet:read`.
+      parameters:
+        - name: deploymentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Deployment detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeploymentDetail"
+
+  /api/v1/fleet/deployments/{deploymentId}/targets/{agentId}/rollback:
+    post:
+      tags: [Rollout & Policies]
+      summary: Rollback a single target within a deployment
+      description: Requires scope `fleet:rollout:execute`.
+      parameters:
+        - name: deploymentId
+          in: path
+          required: true
+          schema:
+            type: string
+        - $ref: "#/components/parameters/AgentIdParam"
+        - $ref: "#/components/parameters/IdempotencyKeyParam"
+      responses:
+        "202":
+          description: Target rollback accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deployment_id:
+                    type: string
+                  agent_id:
+                    type: string
+                    format: uuid
+                  state:
+                    type: string
+
+  /api/v1/fleet/policies:
+    post:
+      tags: [Rollout & Policies]
+      summary: Create an exact-match selector Policy
+      description: Requires scope `fleet:policy:write`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PolicyCreateRequest"
+      responses:
+        "201":
+          description: Policy created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Policy"
+    get:
+      tags: [Rollout & Policies]
+      summary: List Policies
+      description: Requires scope `fleet:read`.
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - name: enabled
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Paginated policies
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedPoliciesResponse"
+
+  /api/v1/fleet/policies/{policyId}:
+    get:
+      tags: [Rollout & Policies]
+      summary: Get Policy details and conflict agents
+      description: Requires scope `fleet:read`.
+      parameters:
+        - $ref: "#/components/parameters/PolicyIdParam"
+      responses:
+        "200":
+          description: Policy detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Policy"
+    patch:
+      tags: [Rollout & Policies]
+      summary: Update Policy selector, desired_revision_id, or enabled flag
+      description: Requires scope `fleet:policy:write`.
+      parameters:
+        - $ref: "#/components/parameters/PolicyIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                selector:
+                  $ref: "#/components/schemas/PolicySelector"
+                desired_revision_id:
+                  type: string
+                  format: uuid
+                enabled:
+                  type: boolean
+      responses:
+        "200":
+          description: Policy updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Policy"
+        "409":
+          $ref: "#/components/responses/ProblemError"
+    delete:
+      tags: [Rollout & Policies]
+      summary: Delete Policy (keeps current Collector config intact)
+      description: Requires scope `fleet:policy:write`.
+      parameters:
+        - $ref: "#/components/parameters/PolicyIdParam"
+      responses:
+        "204":
+          description: Deleted
+
+  /api/v1/fleet/agents/{agentId}/snapshots:
+    post:
+      tags: [Operations & Diagnostics]
+      summary: Capture bounded live telemetry snapshot (<= 20 items, <= 128KB)
+      description: Requires scope `fleet:ops:execute`.
+      parameters:
+        - $ref: "#/components/parameters/AgentIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pipeline]
+              properties:
+                pipeline:
+                  type: string
+                max_items:
+                  type: integer
+                  maximum: 20
+                  default: 10
+                timeout_ms:
+                  type: integer
+                  maximum: 10000
+                  default: 5000
+      responses:
+        "200":
+          description: Snapshot captured
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  snapshot_id:
+                    type: string
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                  truncated:
+                    type: boolean
+                  captured_at:
+                    type: string
+                    format: date-time
+        "409":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/preview:
+    post:
+      tags: [Operations & Diagnostics]
+      summary: Run isolated processor preview on snapshot items
+      description: Requires scope `fleet:ops:execute`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [snapshot_items, draft_processor_yaml]
+              properties:
+                snapshot_items:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: true
+                draft_processor_yaml:
+                  type: string
+      responses:
+        "200":
+          description: Before/after processor preview
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  before:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                  after:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                  warnings:
+                    type: array
+                    items:
+                      type: string
+
+  /api/v1/fleet/agents/{agentId}/diagnostics:
+    get:
+      tags: [Operations & Diagnostics]
+      summary: Get bounded component health & redacted error logs (<= 200 lines)
+      description: Requires scope `fleet:read`.
+      parameters:
+        - $ref: "#/components/parameters/AgentIdParam"
+        - name: max_log_lines
+          in: query
+          schema:
+            type: integer
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: Diagnostics payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  components_health:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                  error_logs:
+                    type: array
+                    items:
+                      type: string
+                  redacted:
+                    type: boolean
+
+  /api/v1/fleet/agents/{agentId}/restart:
+    post:
+      tags: [Operations & Diagnostics]
+      summary: Trigger native OpAMP Collector restart via Supervisor
+      description: |
+        Requires scope `fleet:ops:execute`.
+        Returns `202 Accepted` with `operation_id` and `Location: /api/v1/fleet/operations/:operationId`.
+        Poll `GET /api/v1/fleet/operations/:operationId` until `status == "VERIFIED_HEALTHY"`.
+      parameters:
+        - $ref: "#/components/parameters/AgentIdParam"
+        - $ref: "#/components/parameters/IdempotencyKeyParam"
+      responses:
+        "202":
+          description: Restart accepted
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [operation_id, agent_id, status]
+                properties:
+                  operation_id:
+                    type: string
+                    format: uuid
+                  agent_id:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    enum: [PENDING, SENT, VERIFIED_HEALTHY, FAILED]
+        "409":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/audit-events:
+    get:
+      tags: [Enrollment & Audit]
+      summary: Query Fleet audit trail across all agents
+      description: Requires scope `fleet:read`.
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - name: agent_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: actor_id
+          in: query
+          schema:
+            type: string
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: revision_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Paginated audit events
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedAuditResponse"
+
+  /api/v1/fleet/agents/{agentId}/audit-events:
+    get:
+      tags: [Enrollment & Audit]
+      summary: Query Fleet audit trail for a specific Agent
+      description: Requires scope `fleet:read`.
+      parameters:
+        - $ref: "#/components/parameters/AgentIdParam"
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - name: action
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated audit events
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedAuditResponse"
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    AgentIdParam:
+      name: agentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RevisionIdParam:
+      name: revisionId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PolicyIdParam:
+      name: policyId
+      in: path
+      required: true
+      schema:
+        type: string
+    CursorParam:
+      name: cursor
+      in: query
+      schema:
+        type: string
+    LimitParam:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    IdempotencyKeyParam:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+
+  responses:
+    ProblemError:
+      description: RFC 7807 Problem Details
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+
+  schemas:
+    ProblemDetails:
+      type: object
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+        request_id:
+          type: string
+        branchTag:
+          type: string
+        fallback:
+          type: string
+
+    CatalogComponentsResponse:
+      type: object
+      required: [catalog_version, items]
+      properties:
+        catalog_version:
+          type: string
+        items:
+          type: array
+          items:
+            type: object
+            required: [kind, type, json_schema]
+            properties:
+              kind:
+                type: string
+                enum: [receiver, processor, exporter]
+              type:
+                type: string
+              display_name:
+                type: string
+              json_schema:
+                type: object
+                additionalProperties: true
+
+    ComposerNode:
+      type: object
+      required: [type]
+      properties:
+        id:
+          type: string
+          description: Optional instance suffix; compiled as `<type>/<id>` if set.
+        type:
+          type: string
+        config:
+          type: object
+          additionalProperties: true
+
+    ComposerPipeline:
+      type: object
+      required: [signal, receivers, exporters]
+      properties:
+        signal:
+          type: string
+          enum: [metrics, logs, traces]
+        receivers:
+          type: array
+          items:
+            type: string
+        processors:
+          type: array
+          items:
+            type: string
+        exporters:
+          type: array
+          items:
+            type: string
+
+    ComposerGraph:
+      type: object
+      required: [schema_version, receivers, exporters, pipelines]
+      properties:
+        schema_version:
+          type: string
+          enum: [v1]
+        receivers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ComposerNode"
+        processors:
+          type: array
+          items:
+            $ref: "#/components/schemas/ComposerNode"
+        exporters:
+          type: array
+          items:
+            $ref: "#/components/schemas/ComposerNode"
+        pipelines:
+          type: array
+          items:
+            $ref: "#/components/schemas/ComposerPipeline"
+
+    ComposeRevisionRequest:
+      type: object
+      required: [composer_json]
+      properties:
+        composer_json:
+          $ref: "#/components/schemas/ComposerGraph"
+        dry_run:
+          type: boolean
+          default: false
+        description:
+          type: string
+
+    ComposeDryRunResponse:
+      type: object
+      required: [valid, raw_yaml, required_components]
+      properties:
+        valid:
+          type: boolean
+        raw_yaml:
+          type: string
+        required_components:
+          type: array
+          items:
+            type: string
+
+    RevisionResponse:
+      type: object
+      required: [revision_id, sha256, raw_yaml, required_components, status]
+      properties:
+        revision_id:
+          type: string
+          format: uuid
+        sha256:
+          type: string
+        raw_yaml:
+          type: string
+        required_components:
+          type: array
+          items:
+            type: string
+        source:
+          type: string
+          enum: [RAW_YAML, COMPOSER]
+        status:
+          type: string
+          enum: [VALIDATED]
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    Assignment:
+      type: object
+      required: [agent_id, managed_by, desired_revision_id, desired_hash, state]
+      properties:
+        agent_id:
+          type: string
+          format: uuid
+        managed_by:
+          type: string
+          enum: [MANUAL, DEPLOYMENT, POLICY]
+        owner_id:
+          type: string
+        desired_revision_id:
+          type: string
+          format: uuid
+        desired_hash:
+          type: string
+        reported_hash:
+          type: string
+        effective_hash:
+          type: string
+        state:
+          type: string
+          enum:
+            - DESIRED
+            - RECEIVED
+            - APPLYING
+            - APPLIED
+            - EFFECTIVE
+            - FAILED
+            - CONFLICT
+            - DRIFT_RECONCILE_HALTED
+        previous_revision_id:
+          type: string
+          format: uuid
+        last_error:
+          type: string
+
+    AgentRuntimeResponse:
+      type: object
+      required: [live, os, advertised_capabilities, available_components]
+      properties:
+        live:
+          type: boolean
+        os:
+          type: string
+          enum: [linux, windows]
+        env:
+          type: string
+        service_name:
+          type: string
+        service_version:
+          type: string
+        host_tags:
+          type: object
+          additionalProperties:
+            type: string
+        advertised_capabilities:
+          type: array
+          items:
+            type: string
+        available_components:
+          type: object
+          properties:
+            hash:
+              type: string
+            complete:
+              type: boolean
+            items:
+              type: array
+              items:
+                type: string
+
+    DeploymentSummary:
+      type: object
+      properties:
+        deployment_id:
+          type: string
+        revision_id:
+          type: string
+          format: uuid
+        total_targets:
+          type: integer
+        status:
+          type: string
+
+    DeploymentDetail:
+      type: object
+      properties:
+        deployment_id:
+          type: string
+        revision_id:
+          type: string
+          format: uuid
+        summary:
+          type: object
+          additionalProperties:
+            type: integer
+        targets:
+          type: array
+          items:
+            type: object
+            properties:
+              agent_id:
+                type: string
+                format: uuid
+              managed_by:
+                type: string
+              state:
+                type: string
+              skip_reason:
+                type: string
+              last_error:
+                type: string
+
+    PolicySelector:
+      type: object
+      properties:
+        os:
+          type: string
+          enum: [linux, windows]
+        env:
+          type: string
+        host_tags:
+          type: object
+          additionalProperties:
+            type: string
+
+    PolicyCreateRequest:
+      type: object
+      required: [name, selector, desired_revision_id, enabled]
+      properties:
+        name:
+          type: string
+        selector:
+          $ref: "#/components/schemas/PolicySelector"
+        desired_revision_id:
+          type: string
+          format: uuid
+        enabled:
+          type: boolean
+
+    Policy:
+      type: object
+      properties:
+        policy_id:
+          type: string
+        name:
+          type: string
+        selector:
+          $ref: "#/components/schemas/PolicySelector"
+        desired_revision_id:
+          type: string
+          format: uuid
+        enabled:
+          type: boolean
+        matched_agents:
+          type: array
+          items:
+            type: string
+            format: uuid
+        conflict_agents:
+          type: array
+          items:
+            type: string
+            format: uuid
+        overridden_manual_agents:
+          type: array
+          items:
+            type: string
+            format: uuid
+        updated_at:
+          type: string
+          format: date-time
+
+    CursorPagination:
+      type: object
+      required: [type, next_cursor]
+      properties:
+        type:
+          type: string
+          enum: [cursor]
+        next_cursor:
+          type: string
+          nullable: true
+
+    PaginatedTemplatesResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        pagination:
+          $ref: "#/components/schemas/CursorPagination"
+
+    PaginatedRevisionsResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/RevisionResponse"
+        pagination:
+          $ref: "#/components/schemas/CursorPagination"
+
+    PaginatedDeploymentsResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/DeploymentSummary"
+        pagination:
+          $ref: "#/components/schemas/CursorPagination"
+
+    PaginatedPoliciesResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Policy"
+        pagination:
+          $ref: "#/components/schemas/CursorPagination"
+
+    PaginatedAuditResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        pagination:
+          $ref: "#/components/schemas/CursorPagination"
