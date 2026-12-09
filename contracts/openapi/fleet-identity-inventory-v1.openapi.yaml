@@ -1,0 +1,552 @@
+openapi: 3.0.3
+info:
+  title: AR-IMMS Fleet Identity & Inventory API
+  version: 1.0.0
+  description: |
+    Public REST API exposed by `core-backend` (NestJS) for the Frontend UI to
+    manage Fleet Agent enrollment invitations, inspect enrolled Agent inventory,
+    unlink/revoke agents, inspect live runtime capabilities (`os`, `env`,
+    `host_tags`, `available_components`), manage asset associations, and poll
+    asynchronous Fleet operations.
+
+    All mutations requiring idempotency accept/require `Idempotency-Key`.
+    Errors follow RFC 7807 (`application/problem+json`).
+servers:
+  - url: /
+    description: Core-Backend API Gateway
+
+tags:
+  - name: Enrollment Invitations
+  - name: Agent Inventory
+  - name: Runtime & Compatibility
+  - name: Asset Associations
+  - name: Operations
+
+security:
+  - BearerAuth: []
+
+paths:
+  /api/v1/fleet/invitations:
+    post:
+      tags: [Enrollment Invitations]
+      summary: Create Fleet enrollment invitation token
+      description: |
+        Generates a single-use G01 enrollment invitation token for `agentctl enroll`.
+        - Ordinary invitation (`agent_id` omitted): authorizes an unregistered Agent on `node_id`.
+        - Targeted invitation (`agent_id` set): authorizes re-enrollment of an inactive/revoked Agent on the same `node_id`.
+        Requires scope `fleet:enrollment:write` (or `agent:manage`).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [node_id]
+              properties:
+                node_id:
+                  type: string
+                  format: uuid
+                agent_id:
+                  type: string
+                  format: uuid
+                  description: Optional; required only for targeted re-enrollment of a revoked agent.
+                ttl_seconds:
+                  type: integer
+                  minimum: 60
+                  maximum: 86400
+                  default: 3600
+      responses:
+        "201":
+          description: Invitation created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationResponse"
+        "400":
+          $ref: "#/components/responses/ProblemError"
+        "409":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/agents:
+    get:
+      tags: [Agent Inventory]
+      summary: List enrolled Fleet agents
+      description: Requires scope `fleet:read` (or `agent:manage`).
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [ACTIVE, REVOKED, UNLINKED]
+        - name: connectivity
+          in: query
+          schema:
+            type: string
+            enum: [ONLINE, OFFLINE, UNKNOWN]
+        - name: os
+          in: query
+          schema:
+            type: string
+            enum: [linux, windows]
+        - name: env
+          in: query
+          schema:
+            type: string
+        - name: node_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated list of Fleet agents
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedAgentsResponse"
+
+  /api/v1/fleet/agents/{agentId}:
+    get:
+      tags: [Agent Inventory]
+      summary: Get single Fleet agent identity & inventory details
+      description: Requires scope `fleet:read` (or `agent:manage`).
+      parameters:
+        - $ref: "#/components/parameters/AgentIdParam"
+      responses:
+        "200":
+          description: Agent detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FleetAgent"
+        "404":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/agents/{agentId}/unlink:
+    post:
+      tags: [Agent Inventory]
+      summary: Unlink and revoke an Agent's active enrollment
+      description: |
+        Revokes the Agent's active enrollment and closes its OpAMP session.
+        Returns `202 Accepted` with `operation_id` for async polling.
+        Requires scope `fleet:enrollment:write` (or `agent:manage`).
+      parameters:
+        - $ref: "#/components/parameters/AgentIdParam"
+        - $ref: "#/components/parameters/IdempotencyKeyParam"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+      responses:
+        "202":
+          description: Unlink accepted
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AsyncOperationAccepted"
+        "404":
+          $ref: "#/components/responses/ProblemError"
+        "409":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/agents/{agentId}/runtime:
+    get:
+      tags: [Runtime & Compatibility]
+      summary: Get live Agent runtime metadata, OS, capabilities and AvailableComponents
+      description: Requires scope `fleet:read`.
+      parameters:
+        - $ref: "#/components/parameters/AgentIdParam"
+      responses:
+        "200":
+          description: Agent runtime snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentRuntimeResponse"
+        "404":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/agents/{agentId}/compatibility-check:
+    post:
+      tags: [Runtime & Compatibility]
+      summary: Check whether an Agent supports all required components
+      description: Requires scope `fleet:read`.
+      parameters:
+        - $ref: "#/components/parameters/AgentIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision_id:
+                  type: string
+                  format: uuid
+                required_components:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        "200":
+          description: Compatibility result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [compatible, reason, missing]
+                properties:
+                  compatible:
+                    type: boolean
+                  reason:
+                    type: string
+                  missing:
+                    type: array
+                    items:
+                      type: string
+
+  /api/v1/fleet/asset-associations:
+    get:
+      tags: [Asset Associations]
+      summary: List agent-to-asset associations
+      description: Requires scope `fleet:read` (or `agent:manage`).
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - name: agent_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: asset_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Paginated asset associations
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedAssetAssociationsResponse"
+    post:
+      tags: [Asset Associations]
+      summary: Associate a Fleet agent with a business Asset
+      description: Requires scope `fleet:enrollment:write` (or `agent:manage`).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id, asset_id]
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+                asset_id:
+                  type: string
+                  format: uuid
+                role:
+                  type: string
+      responses:
+        "201":
+          description: Association created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssetAssociation"
+        "409":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/asset-associations/{associationId}:
+    delete:
+      tags: [Asset Associations]
+      summary: Remove an agent-to-asset association
+      description: Requires scope `fleet:enrollment:write` (or `agent:manage`).
+      parameters:
+        - name: associationId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Association deleted
+        "404":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/operations/{operationId}:
+    get:
+      tags: [Operations]
+      summary: Poll asynchronous Fleet operation status
+      description: Used for polling `unlink` and `restart` operations. Requires scope `fleet:read`.
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Operation status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OperationStatusResponse"
+        "404":
+          $ref: "#/components/responses/ProblemError"
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    AgentIdParam:
+      name: agentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CursorParam:
+      name: cursor
+      in: query
+      schema:
+        type: string
+    LimitParam:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    IdempotencyKeyParam:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+
+  responses:
+    ProblemError:
+      description: RFC 7807 Problem Details
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+
+  schemas:
+    ProblemDetails:
+      type: object
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+        request_id:
+          type: string
+
+    InvitationResponse:
+      type: object
+      required: [invitation_id, invitation_token, node_id, expires_at]
+      properties:
+        invitation_id:
+          type: string
+        invitation_token:
+          type: string
+        node_id:
+          type: string
+          format: uuid
+        agent_id:
+          type: string
+          format: uuid
+        expires_at:
+          type: string
+          format: date-time
+
+    FleetAgent:
+      type: object
+      required: [agent_id, node_id, status, connectivity]
+      properties:
+        agent_id:
+          type: string
+          format: uuid
+        node_id:
+          type: string
+          format: uuid
+        enrollment_id:
+          type: string
+        status:
+          type: string
+          enum: [ACTIVE, REVOKED, UNLINKED]
+        connectivity:
+          type: string
+          enum: [ONLINE, OFFLINE, UNKNOWN]
+        hostname:
+          type: string
+        os:
+          type: string
+          enum: [linux, windows]
+        env:
+          type: string
+        host_tags:
+          type: object
+          additionalProperties:
+            type: string
+        last_seen_at:
+          type: string
+          format: date-time
+        enrolled_at:
+          type: string
+          format: date-time
+
+    AgentRuntimeResponse:
+      type: object
+      required: [live, os, advertised_capabilities, available_components]
+      properties:
+        live:
+          type: boolean
+        os:
+          type: string
+          enum: [linux, windows]
+        env:
+          type: string
+        service_name:
+          type: string
+        service_version:
+          type: string
+        host_tags:
+          type: object
+          additionalProperties:
+            type: string
+        advertised_capabilities:
+          type: array
+          items:
+            type: string
+        available_components:
+          type: object
+          properties:
+            hash:
+              type: string
+            complete:
+              type: boolean
+            items:
+              type: array
+              items:
+                type: string
+
+    AssetAssociation:
+      type: object
+      required: [association_id, agent_id, asset_id, created_at]
+      properties:
+        association_id:
+          type: string
+        agent_id:
+          type: string
+          format: uuid
+        asset_id:
+          type: string
+          format: uuid
+        role:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    AsyncOperationAccepted:
+      type: object
+      required: [operation_id, status]
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        agent_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [PENDING, IN_PROGRESS, SUCCEEDED, VERIFIED_HEALTHY, FAILED]
+
+    OperationStatusResponse:
+      type: object
+      required: [operation_id, status]
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        agent_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [PENDING, IN_PROGRESS, SUCCEEDED, VERIFIED_HEALTHY, FAILED]
+        error:
+          type: string
+        updated_at:
+          type: string
+          format: date-time
+
+    CursorPagination:
+      type: object
+      required: [type, next_cursor]
+      properties:
+        type:
+          type: string
+          enum: [cursor]
+        next_cursor:
+          type: string
+          nullable: true
+
+    PaginatedAgentsResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/FleetAgent"
+        pagination:
+          $ref: "#/components/schemas/CursorPagination"
+
+    PaginatedAssetAssociationsResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/AssetAssociation"
+        pagination:
+          $ref: "#/components/schemas/CursorPagination"
