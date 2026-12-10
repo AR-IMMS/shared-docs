@@ -2,9 +2,10 @@ openapi: 3.1.0
 info:
   title: Fleet Agent enrollment and Ingress introspection HTTP
   version: 1.0.0
-  description: G01.2 proposed canonical snapshot of unchanged Fleet HTTP wire shape from Fleet HTTP handlers. Core-only
-    HTTP is superseded by fleet.proto; technical lifecycle semantics are in C01. Full native E2E remains pending.
-x-contract-status: PROPOSED-G01.2
+  description: Canonical snapshot of Fleet HTTP wire shape from Fleet HTTP handlers. Core-only
+    HTTP is superseded by fleet.proto; technical lifecycle semantics are in C01. Native enrollment,
+    OpAMP, OTLP delivery, and restart E2E flows are verified.
+x-contract-status: VERIFIED
 paths:
   /v1/enrollment/exchanges:
     post:

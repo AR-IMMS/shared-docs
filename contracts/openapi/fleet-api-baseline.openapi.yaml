@@ -13,7 +13,10 @@ info:
     Native OpAMP communication is outside this REST baseline.
 
     Decision status:
-    - Response envelopes and common Problem Details: PROPOSED.
+    - Response envelopes and common Problem Details: PROPOSED (v2 draft reference only).
+    - Current live `core-backend` REST APIs follow `fleet-identity-inventory-v1.openapi.yaml`
+      and `fleet-configuration-v1.openapi.yaml` (`limit` cursor pagination, flat/cursor
+      responses without `meta`, and RFC 7807 `ProblemDetails`).
     - Endpoint paths, authentication, schemas, error codes, idempotency
       scopes, and retention: defined by each approved boundary contract.
     - Agent compatibility must be verified before changing production

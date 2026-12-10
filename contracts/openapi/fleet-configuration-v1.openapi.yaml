@@ -20,8 +20,7 @@ tags:
   - name: Composer & Revisions
   - name: Rollout & Policies
   - name: Operations & Diagnostics
-  - name: Runtime & Compatibility
-  - name: Enrollment & Audit
+  - name: Audit
 
 security:
   - BearerAuth: []
@@ -240,104 +239,6 @@ paths:
                       type: string
         "409":
           $ref: "#/components/responses/ProblemError"
-
-  /api/v1/fleet/invitations:
-    post:
-      tags: [Enrollment & Audit]
-      summary: Create Fleet enrollment invitation token
-      description: |
-        Generates a single-use G01 enrollment invitation token for `agentctl enroll`.
-        Requires scope `fleet:enrollment:write` (or `agent:manage`).
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKeyParam"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [node_id]
-              properties:
-                node_id:
-                  type: string
-                  format: uuid
-                ttl_seconds:
-                  type: integer
-      responses:
-        "201":
-          description: Invitation created
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [invitation_id, invitation_token, node_id, expires_at]
-                properties:
-                  invitation_id:
-                    type: string
-                  invitation_token:
-                    type: string
-                  node_id:
-                    type: string
-                    format: uuid
-                  expires_at:
-                    type: string
-                    format: date-time
-
-  /api/v1/fleet/agents/{agentId}/runtime:
-    get:
-      tags: [Runtime & Compatibility]
-      summary: Get live Agent runtime metadata, OS, capabilities and AvailableComponents
-      description: Requires scope `fleet:read`.
-      parameters:
-        - $ref: "#/components/parameters/AgentIdParam"
-      responses:
-        "200":
-          description: Agent runtime snapshot
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AgentRuntimeResponse"
-        "404":
-          $ref: "#/components/responses/ProblemError"
-
-  /api/v1/fleet/agents/{agentId}/compatibility-check:
-    post:
-      tags: [Runtime & Compatibility]
-      summary: Check whether an Agent supports all required components of a revision
-      description: Requires scope `fleet:read`.
-      parameters:
-        - $ref: "#/components/parameters/AgentIdParam"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                revision_id:
-                  type: string
-                  format: uuid
-                required_components:
-                  type: array
-                  items:
-                    type: string
-      responses:
-        "200":
-          description: Compatibility result
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [compatible, reason, missing]
-                properties:
-                  compatible:
-                    type: boolean
-                  reason:
-                    type: string
-                  missing:
-                    type: array
-                    items:
-                      type: string
 
   /api/v1/fleet/agents/{agentId}/assignment:
     get:
@@ -781,13 +682,13 @@ paths:
                     format: uuid
                   status:
                     type: string
-                    enum: [PENDING, SENT, VERIFIED_HEALTHY, FAILED]
+                    enum: [PENDING, SENT, IN_PROGRESS, SUCCEEDED, VERIFIED_HEALTHY, FAILED]
         "409":
           $ref: "#/components/responses/ProblemError"
 
   /api/v1/fleet/audit-events:
     get:
-      tags: [Enrollment & Audit]
+      tags: [Audit]
       summary: Query Fleet audit trail across all agents
       description: Requires scope `fleet:read`.
       parameters:
@@ -831,7 +732,7 @@ paths:
 
   /api/v1/fleet/agents/{agentId}/audit-events:
     get:
-      tags: [Enrollment & Audit]
+      tags: [Audit]
       summary: Query Fleet audit trail for a specific Agent
       description: Requires scope `fleet:read`.
       parameters:
@@ -949,6 +850,18 @@ components:
                 type: string
               display_name:
                 type: string
+              description:
+                type: string
+              supported_signals:
+                type: array
+                items:
+                  type: string
+                  enum: [metrics, logs, traces]
+              supervisor_managed:
+                type: boolean
+              default_config:
+                type: object
+                additionalProperties: true
               json_schema:
                 type: object
                 additionalProperties: true
@@ -1099,41 +1012,6 @@ components:
           format: uuid
         last_error:
           type: string
-
-    AgentRuntimeResponse:
-      type: object
-      required: [live, os, advertised_capabilities, available_components]
-      properties:
-        live:
-          type: boolean
-        os:
-          type: string
-          enum: [linux, windows]
-        env:
-          type: string
-        service_name:
-          type: string
-        service_version:
-          type: string
-        host_tags:
-          type: object
-          additionalProperties:
-            type: string
-        advertised_capabilities:
-          type: array
-          items:
-            type: string
-        available_components:
-          type: object
-          properties:
-            hash:
-              type: string
-            complete:
-              type: boolean
-            items:
-              type: array
-              items:
-                type: string
 
     DeploymentSummary:
       type: object

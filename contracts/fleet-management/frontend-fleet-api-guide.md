@@ -25,7 +25,7 @@
 ## 2. Luồng chuẩn cho UI (Composer → Rollout → Verification)
 
 ### Bước 1 — Lấy danh sách Component & Starter Templates
-- Gọi `GET /api/v1/fleet/catalog/components` để lấy danh sách `receivers`, `processors`, `exporters` kèm `json_schema` dựng form cấu hình.
+- Gọi `GET /api/v1/fleet/catalog/components` để lấy danh sách `receivers`, `processors`, `exporters` kèm `json_schema`, `supported_signals` (`metrics` / `logs` / `traces`), `supervisor_managed`, và `default_config` (optional) để dựng form cấu hình.
 - *(Tuỳ chọn)* Gọi `GET /api/v1/fleet/templates` và `POST /api/v1/fleet/templates/:templateId/instantiate` để tạo draft cấu hình nhanh theo cơ chế Copy-on-Create.
 - **Lưu ý tên component chuẩn OTel v0.160.0:** Dùng `host_metrics`, `otlp_http`, `otlp_grpc`, `batch`, v.v. theo đúng `type` trả về từ Catalog.
 
