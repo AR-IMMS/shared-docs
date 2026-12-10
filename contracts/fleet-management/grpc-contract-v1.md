@@ -1,15 +1,15 @@
 # Fleet gRPC Behavioral Contract — v1
 
-**Status:** proposed for joint Core/Fleet review; not frozen.  
-**Scope:** G01.2 — Enrollment & Cross-system Contract Alignment.  
-**Companion:** `proto/arimms/fleet/v1/fleet.proto` (`arimms.fleet.v1.FleetService`).
+**Status:** Synced to implemented `core-backend` and `fleet-manager` behavior.  
+**Scope:** Identity, Enrollment Gate, Inventory Summary, Runtime Compatibility, Configuration, Rollout, and Day-2 Operations.  
+**Companion:** `proto/arimms/fleet/v1/fleet.proto` (`arimms.fleet.v1.FleetService`) plus `fleet-manager/proto/` (`AgentRuntimeService`, `ConfigurationService`, `RolloutService`, `OperationsService`).
 
 ## 1. Authority and boundaries
 
 - `fleet.proto` is authoritative for RPC signatures, field numbers, types, presence and enum values. This document is authoritative for gRPC behavior; comments must agree. Do not maintain another handwritten wire schema in either repository.
 - Core and Fleet pin the same shared-docs commit and generate bindings from it. Domain models and application ports remain local; generated types stay at transport boundaries.
 - Core owns human IAM, Node eligibility, business binding and workflow policy. Fleet owns Agent identity, enrollment generations, credentials, gate ownership and technical effects. A successful Fleet command does not imply Core business finalization.
-- Use the eight unary RPCs in the companion proto. Existing agent enrollment/recovery HTTPS, OpAMP, OTLP and OTLP introspection contracts remain unchanged. Native Restate remains the durable unlink transport.
+- Use the nine unary RPCs in `arimms.fleet.v1.FleetService` (plus the four implemented domain gRPC services documented in Section 7). Existing agent enrollment/recovery HTTPS, OpAMP, OTLP and OTLP introspection contracts remain unchanged. Native Restate remains the durable unlink and Asset-Agent cascade transport.
 - Reuse existing Fleet CA, Client CA and Ingress CA. Core verifies Fleet server chain and DNS SAN; Fleet verifies client chain and configured Core service identity (existing CN policy). The Ingress client certificate is not authorized for FleetService. Private listener; no public proxy or new CA.
 
 ## 2. Common invariants
@@ -42,8 +42,10 @@ At most one active enrollment per Agent and per associated Node. Revocation keep
 | `UNAUTHENTICATED` | No authenticated caller (TLS handshake may fail before an RPC status exists) | Security/configuration failure; no retry loop |
 | `PERMISSION_DENIED` | Verified caller is not the configured Core identity | Security/configuration failure |
 | `NOT_FOUND` | Requested resource absent | FleetNotFoundError; only read ports documented as nullable convert to null |
-| `FAILED_PRECONDITION` | State/fence conflict, incompatible idempotency replay, rejected invitation or invariant violation | FleetConflictError; no automatic retry |
-| `UNAVAILABLE` | Transient backend/transport failure or ambiguous storage result | FleetUnavailableError; mutation outcome may be unknown |
+| `FAILED_PRECONDITION` / `ALREADY_EXISTS` | State/fence conflict, incompatible idempotency replay, rejected invitation or invariant violation | `FleetConflictError` (HTTP `409`); no automatic retry |
+| `UNIMPLEMENTED` | Explicitly deferred capability (`BRANCH[...]` with `google.rpc.ErrorInfo` domain `fleet.arimms.internal`) | `FleetBranchDeferredError` (HTTP `501`) |
+| `RESOURCE_EXHAUSTED` | Upstream rate/capacity exhaustion | `FleetUnavailableError` (HTTP `503 FLEET_UNAVAILABLE`) |
+| `UNAVAILABLE` | Transient backend/transport failure or ambiguous storage result | `FleetUnavailableError` (HTTP `503 FLEET_UNAVAILABLE`); mutation outcome may be unknown |
 | `DEADLINE_EXCEEDED` / `CANCELLED` | Deadline/caller cancellation | Do not infer rollback; preserve mutation identity for reconciliation |
 | `INTERNAL` | Unexpected non-transient implementation failure | Sanitized failure; never assume mutation rolled back |
 
@@ -109,6 +111,26 @@ Default proposed total deadline: 5 s (configurable); bounded retry for reads and
 
 **Success:** atomically release the matching pending ownership, set requested final state, increment gate version and record the completion outcome. Does not perform unlink, change credentials or claim that the overall Core workflow finished. No COMPLETED gate state. Replay of identical historical completion returns OK without touching any newer gate. For unlink, Core may complete only after confirmed technical effects and business finalization, or safe pre-unlink compensation. Unknown unlink outcome must not reopen the gate.
 
+### GetInventorySummary
+
+**Purpose:** Read-only aggregate inventory summary across all Fleet-managed representative Agent records, computed via a single MongoDB `$facet` aggregation joined against live `session.Registry` connectivity (90s `LivenessBudget` expiry) and `fleet_assignments`.
+
+**Contract & Semantics:**
+- Capture a single UTC timestamp `now` (`generated_at = now`) and `cutoff24h = now - 24h`.
+- `total_agents`: total registered Fleet-managed Agents (`by_status.active + by_status.revoked + by_status.unknown`).
+- `active_nodes`: `COUNT(DISTINCT node_id)` where `trust_status == ACTIVE` and `node_id != ""`.
+- Connectivity (`online_active_agents`, `offline_active_agents`, `unknown_connectivity_active_agents`): scoped to `ACTIVE` agents only using live `session.Registry` state (`LivenessBudget = 90s`).
+- `stale_agents_24h`: `ACTIVE` agents not seen in live sessions within 24h whose durable `identity_latest_observations.evidence.receivedat` is `< cutoff24h` (or missing / zero-time when `enrolled_at < cutoff24h`).
+- `recently_enrolled_24h`: Fleet-managed agents whose latest representative `enrolled_at >= cutoff24h`.
+- `by_config_state` (scoped to `ACTIVE` agents): `effective` (`EFFECTIVE`), `in_progress` (`DESIRED | RECEIVED | APPLYING | APPLIED`), `failed` (`FAILED`), `drift_or_conflict` (`CONFLICT | DRIFT_RECONCILE_HALTED`), `unassigned` (absent or stale-generation assignment).
+- Empty DB returns all zeros with valid `generated_at` and zero error.
+- Read-only; mTLS + `x-request-id` metadata; 5s default deadline; retryable on `UNAVAILABLE`. `RESOURCE_EXHAUSTED` maps to `503 FLEET_UNAVAILABLE` in Core.
+- **Core Fail-Closed Invariants (`502 FLEET_INVALID_RESPONSE` if violated):**
+  - `by_status.active + by_status.revoked + by_status.unknown == total_agents`
+  - `online_active_agents + offline_active_agents + unknown_connectivity_active_agents == by_status.active`
+  - `effective + in_progress + failed + drift_or_conflict + unassigned == by_status.active`
+  - `active_nodes <= by_status.active`, `stale_agents_24h <= by_status.active`, `recently_enrolled_24h <= total_agents`.
+
 ## 4. Restate and event alignment
 
 Native Restate and signed enrollment events are separate transports, not additional gRPC RPCs. The shared [Restate lifecycle v2 contract](restate-lifecycle-v2.md) and [enrollment event v2 contract](enrollment-event-v2.md) own their respective JSON wire schemas. The shared [communication configuration](communication-config-v1.md) owns transport, PKI and code-generation decisions. All are proposed together for the G01.2 freeze.
@@ -147,8 +169,17 @@ Clean break requires stopping old writers, draining or explicitly discarding pen
 
 **Open before freeze:** reconcile existing enrollment-identity, architecture, inventory and OpenAPI documents with the new companion contracts; their current contents were not available when preparing this patch. Resolve every contradiction before implementation. Verify actual Buf configuration and generate/compile both bindings. No runtime verification is claimed. Credential rotation, new session management and extended inventory remain out of scope.
 
-## G01 shipping inventory extension (proposed)
+## 7. Additional Implemented Fleet gRPC Services (Beyond `FleetService`)
 
-`GetAgent` and `ListAgents` return the additive `AgentView.inventory` projection. `GetActiveAgentByNode` retains identity-only semantics. The existing RPC names, field numbers, enrollment lifecycle, Restate v2 and Event v2 remain unchanged. `ListAgents` accepts optional literal case-insensitive Agent ID/hostname search, connectivity and reported-health filters. Filters apply before ascending Agent-ID cursor pagination; scans are bounded to 2,000 candidates per request and fail explicitly with RESOURCE_EXHAUSTED when the bound is reached. These are live queries, not snapshot isolation across pages.
+All services below run on the same private mTLS gRPC listener (`fleet-manager:18083`). Domain errors map via `google.rpc.ErrorInfo` (domain `fleet.arimms.internal`) for deferred branches (`UNIMPLEMENTED` -> HTTP `501`) and conflicts (`FAILED_PRECONDITION` / `ALREADY_EXISTS` -> HTTP `409`).
 
-Connectivity is process-local; no persisted ONLINE. Native OpAMP heartbeat-capable connections expire after 90 seconds of silence (5-second sweep); incomplete admissions after 15 seconds. Non-heartbeat clients become UNKNOWN after 90 seconds rather than falsely OFFLINE. Persist normalized latest evidence per exact enrollment, not raw messages or config. After restart/disconnect evidence is STALE until fresh reports arrive; health becomes UNKNOWN with last_reported_status retained. Capabilities describe the actual reporting client, server enablement and current availability. Remote configuration remains disabled in G01.
+| Service (`proto` in `fleet-manager/proto/`) | RPCs | Metadata & Auth Rules |
+|---|---|---|
+| `arimms.fleet.identity.v1.AgentRuntimeService` | `GetAgentRuntime`, `CheckCompatibility` | Read-only live session inspection (`AvailableComponents`, capabilities, `os`/`env`/`host_tags`). Offline returns `live=false` / `RUNTIME_NOT_ELIGIBLE`. |
+| `arimms.fleet.config.v1.ConfigurationService` | `CreateRevision`, `GetRevision`, `ListRevisions`, `ValidateConfig`, `ListCatalogComponents`, `ListTemplates`, `InstantiateTemplate`, `ComposeRevision` | Mutating RPCs (`CreateRevision`, `ComposeRevision` with `dry_run=false`) require `x-arimms-actor-id` (`PermissionDenied`). Runs SecretGuard + `ar-imms-otelcol validate`. |
+| `arimms.fleet.rollout.v1.RolloutService` | `AssignAgent`, `GetAssignment`, `RollbackAgent`, `ReleaseManualOwnership`, `CreateDeployment`, `ListDeployments`, `GetDeployment`, `RollbackDeploymentTarget`, `CreatePolicy`, `ListPolicies`, `GetPolicy`, `UpdatePolicy`, `DeletePolicy` | Mutating RPCs require `x-arimms-actor-id` (`PermissionDenied`). `AssignAgent`, `RollbackAgent`, `ReleaseManualOwnership`, `CreateDeployment`, `RollbackDeploymentTarget`, `CreatePolicy` accept/require `x-idempotency-key` or body `idempotency_key`. Supports both `linux` and `windows` targets (`reconciler.go`). |
+| `arimms.fleet.operations.v1.OperationsService` | `CaptureSnapshot`, `PreviewProcessor`, `GetAgentDiagnostics`, `RestartCollector`, `GetRestartOperation` | All 5 RPCs require `x-arimms-actor-id` (`PermissionDenied`). `RestartCollector` enforces 60s `RESTART_COOLDOWN` and 30s health verification window. |
+
+## 8. Future Proposal (Unimplemented — NOT in Current Bindings)
+
+The earlier draft for inline `AgentView.inventory` and `ListAgentsRequest.{search, connectivity_status, health_status}` filtering with 2,000-candidate `RESOURCE_EXHAUSTED` bounding is **not implemented** in `fleet.pb.go` or `handlers_agent_gate.go`. Aggregate fleet metrics are served by `GetInventorySummary`, and per-agent live runtime details are served by `AgentRuntimeService/GetAgentRuntime`.

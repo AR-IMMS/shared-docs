@@ -9,7 +9,8 @@ info:
     `host_tags`, `available_components`), and poll asynchronous Fleet operations.
 
     All mutations requiring idempotency accept/require `Idempotency-Key`.
-    Errors follow RFC 7807 (`application/problem+json`).
+    Successful JSON responses are wrapped in Core's standard envelope (`{ data, meta: { request_id, trace_id? }, pagination? }`).
+    Errors follow RFC 9457 / RFC 7807 (`application/problem+json`).
 servers:
   - url: /
     description: Core-Backend API Gateway
@@ -77,15 +78,70 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
+            maxLength: 128
+            pattern: "^[A-Za-z0-9._:-]+$"
       responses:
         "200":
           description: Invitation progress
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: "#/components/schemas/InvitationProgressResponse"
         "404":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/agent-fleet-invitations/{invitationId}/synchronize:
+    post:
+      tags: [Enrollment Invitations]
+      summary: Manually synchronize a pending Fleet invitation into Core
+      description: Requires scope `fleet:rollout:execute`. Normal enrollment synchronizes automatically via signed Restate events.
+      parameters:
+        - name: invitationId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        "201":
+          description: Synchronization result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SynchronizeInvitationResponse"
+        "404":
+          $ref: "#/components/responses/ProblemError"
+        "409":
+          $ref: "#/components/responses/ProblemError"
+        "502":
+          $ref: "#/components/responses/ProblemError"
+        "503":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/agents/summary:
+    get:
+      tags: [Agent Inventory]
+      summary: Get aggregated Fleet inventory summary KPIs
+      description: |
+        Requires scope `fleet:read`. Calls `FleetService/GetInventorySummary` (single MongoDB `$facet`
+        aggregation joined with live OpAMP session connectivity and rollout assignment states).
+        Returns `502 FLEET_INVALID_RESPONSE` if upstream invariants fail validation.
+      responses:
+        "200":
+          description: Point-in-time aggregate inventory summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FleetInventorySummaryResponse"
+        "401":
+          $ref: "#/components/responses/ProblemError"
+        "403":
+          $ref: "#/components/responses/ProblemError"
+        "502":
+          $ref: "#/components/responses/ProblemError"
+        "503":
           $ref: "#/components/responses/ProblemError"
 
   /api/v1/fleet/agents:
@@ -167,8 +223,9 @@ paths:
                   format: uuid
                 required_components:
                   type: array
+                  maxItems: 256
                   items:
-                    type: string
+                    $ref: "#/components/schemas/ComponentRef"
       responses:
         "200":
           description: Compatibility result
@@ -185,7 +242,7 @@ paths:
                   missing:
                     type: array
                     items:
-                      type: string
+                      $ref: "#/components/schemas/ComponentRef"
 
   /api/v1/fleet/asset-associations:
     get:
@@ -361,69 +418,206 @@ components:
         request_id:
           type: string
 
+    ComponentRef:
+      type: object
+      required: [kind, type]
+      properties:
+        kind:
+          type: string
+          enum: [receiver, processor, exporter, extension, connector]
+        type:
+          type: string
+
     InvitationResponse:
       type: object
-      required: [invitation_id, invitation_token, node_id, expires_at]
+      required: [operation_id, status]
       properties:
-        invitation_id:
+        operation_id:
           type: string
-        invitation_token:
+          format: uuid
+        invitation_id:
           type: string
         node_id:
           type: string
           format: uuid
-        target_agent_id:
+        status:
           type: string
-          format: uuid
+          enum: [REQUEST_PENDING, PENDING, REDEEMED, CANCELLED, EXPIRED, REVOKED, UNKNOWN]
         expires_at:
           type: string
           format: date-time
+        invitation_token:
+          type: string
+          description: Returned only when status is PENDING and invitation is unexpired.
+        agent_id:
+          type: string
+          format: uuid
+
+    InvitationProgressResponse:
+      type: object
+      required: [invitation_id, operation_id, node_id, status]
+      properties:
+        invitation_id:
+          type: string
+        operation_id:
+          type: string
+        node_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [REQUEST_PENDING, INVITATION_ISSUED, SYNC_PENDING, BOUND, REVOKED, CANCELLED, EXPIRED, UNKNOWN]
+        agent_id:
+          type: string
+          format: uuid
+          nullable: true
+        asset_association_id:
+          type: string
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    SynchronizeInvitationResponse:
+      type: object
+      required: [operation_id, invitation_id, node_id, status]
+      properties:
+        operation_id:
+          type: string
+        invitation_id:
+          type: string
+        node_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [PENDING, REDEEMED, CANCELLED, EXPIRED, UNKNOWN, BOUND]
+        agent_id:
+          type: string
+          format: uuid
+        asset_association_id:
+          type: string
+
+    FleetInventorySummaryResponse:
+      type: object
+      required:
+        - generated_at
+        - total_agents
+        - active_nodes
+        - online_active_agents
+        - offline_active_agents
+        - unknown_connectivity_active_agents
+        - active_online_rate
+        - stale_agents_24h
+        - recently_enrolled_24h
+        - by_status
+        - by_config_state
+      properties:
+        generated_at:
+          type: string
+          format: date-time
+        total_agents:
+          type: integer
+          minimum: 0
+        active_nodes:
+          type: integer
+          minimum: 0
+        online_active_agents:
+          type: integer
+          minimum: 0
+        offline_active_agents:
+          type: integer
+          minimum: 0
+        unknown_connectivity_active_agents:
+          type: integer
+          minimum: 0
+        active_online_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+        stale_agents_24h:
+          type: integer
+          minimum: 0
+        recently_enrolled_24h:
+          type: integer
+          minimum: 0
+        by_status:
+          type: object
+          required: [ACTIVE, REVOKED, UNKNOWN]
+          properties:
+            ACTIVE:
+              type: integer
+              minimum: 0
+            REVOKED:
+              type: integer
+              minimum: 0
+            UNKNOWN:
+              type: integer
+              minimum: 0
+        by_config_state:
+          type: object
+          required: [EFFECTIVE, IN_PROGRESS, FAILED, DRIFT_OR_CONFLICT, UNASSIGNED]
+          properties:
+            EFFECTIVE:
+              type: integer
+              minimum: 0
+            IN_PROGRESS:
+              type: integer
+              minimum: 0
+            FAILED:
+              type: integer
+              minimum: 0
+            DRIFT_OR_CONFLICT:
+              type: integer
+              minimum: 0
+            UNASSIGNED:
+              type: integer
+              minimum: 0
 
     FleetAgent:
       type: object
-      required: [agent_id, node_id]
+      required: [agent_id, trust_status, node, asset_association]
       properties:
         agent_id:
           type: string
           format: uuid
-        node_id:
-          type: string
-          format: uuid
-        enrollment_id:
-          type: string
         trust_status:
           type: string
-          enum: [ACTIVE, REVOKED]
-        connectivity:
-          type: string
-          enum: [ONLINE, OFFLINE, UNKNOWN]
-        hostname:
-          type: string
-        os:
-          type: string
-          enum: [linux, windows]
-        env:
-          type: string
-        host_tags:
+          enum: [ACTIVE, REVOKED, UNKNOWN]
+        node:
           type: object
-          additionalProperties:
-            type: string
-        last_seen_at:
-          type: string
-          format: date-time
-        enrolled_at:
-          type: string
-          format: date-time
+          nullable: true
+          required: [id, name]
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+              nullable: true
+        asset_association:
+          type: object
+          nullable: true
+          required: [asset_association_id, association_status]
+          properties:
+            asset_association_id:
+              type: string
+            association_status:
+              type: string
+              enum: [ACTIVE, REVOKED]
 
     AgentRuntimeResponse:
       type: object
-      required: [live, os, advertised_capabilities, available_components]
+      required: [agent_id, live, advertised_capabilities, available_components]
       properties:
+        agent_id:
+          type: string
+          format: uuid
         live:
           type: boolean
         os:
           type: string
-          enum: [linux, windows]
         env:
           type: string
         service_name:
@@ -440,6 +634,7 @@ components:
             type: string
         available_components:
           type: object
+          required: [complete, items]
           properties:
             hash:
               type: string
@@ -448,12 +643,18 @@ components:
             items:
               type: array
               items:
-                type: string
+                $ref: "#/components/schemas/ComponentRef"
+            reported_at:
+              type: string
+              format: date-time
 
     AssetAssociation:
       type: object
+      required: [asset_association_id, invitation_id, agent_id, node_id, association_status, created_at]
       properties:
         asset_association_id:
+          type: string
+        invitation_id:
           type: string
         agent_id:
           type: string
@@ -467,6 +668,13 @@ components:
         created_at:
           type: string
           format: date-time
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+        revocation_operation_id:
+          type: string
+          nullable: true
 
     UnlinkAccepted:
       type: object
@@ -477,24 +685,51 @@ components:
         asset_association_id:
           type: string
         status:
-          $ref: "#/components/schemas/OperationStatus"
+          $ref: "#/components/schemas/FleetOperationStatus"
 
     OperationStatusResponse:
       type: object
-      required: [operation_id, status]
+      required: [operation_id, type, target, status, requested_at]
       properties:
         operation_id:
           type: string
+        type:
+          type: string
+          enum: [AGENT_UNLINK, COLLECTOR_RESTART]
         agent_id:
           type: string
           format: uuid
+        target:
+          type: object
+          required: [type, id]
+          properties:
+            type:
+              type: string
+              enum: [ASSET_ASSOCIATION, AGENT]
+            id:
+              type: string
         status:
-          $ref: "#/components/schemas/OperationStatus"
-        error:
           type: string
-        updated_at:
+          description: Unlink uses ACCEPTED/RUNNING/COMPLETED/REJECTED/REQUIRES_ATTENTION; restart uses PENDING/VERIFIED_HEALTHY/FAILED.
+        previous_start_time:
+          type: integer
+        new_start_time:
+          type: integer
+        requested_at:
           type: string
           format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        error:
+          type: object
+          nullable: true
+          additionalProperties: true
+
+    FleetOperationStatus:
+      type: string
+      enum: [ACCEPTED, RUNNING, COMPLETED, REJECTED, REQUIRES_ATTENTION]
 
     OperationStatus:
       type: string

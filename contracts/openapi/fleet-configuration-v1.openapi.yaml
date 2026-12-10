@@ -9,8 +9,9 @@ info:
     Fleet agents, inspect runtime/diagnostics, capture live snapshots, and trigger
     native OpAMP Collector restarts.
 
-    All mutations requiring idempotency accept/require `Idempotency-Key`.
-    Errors follow RFC 7807 (`application/problem+json`).
+    All mutations requiring idempotency require `Idempotency-Key` (UUIDv4 or ULID).
+    Successful JSON responses are wrapped in Core's standard envelope (`{ data, meta: { request_id, trace_id? }, pagination? }`).
+    Errors follow RFC 9457 / RFC 7807 (`application/problem+json`).
 servers:
   - url: /
     description: Core-Backend API Gateway
@@ -36,7 +37,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [receiver, processor, exporter]
+            enum: [receiver, processor, exporter, connector, extension]
       responses:
         "200":
           description: Curated component catalog
@@ -93,12 +94,16 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [draft_json, raw_yaml_preview]
+                required: [draft_json, raw_yaml_preview, required_components]
                 properties:
                   draft_json:
                     $ref: "#/components/schemas/ComposerGraph"
                   raw_yaml_preview:
                     type: string
+                  required_components:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ComponentRef"
         "404":
           $ref: "#/components/responses/ProblemError"
         "501":
@@ -232,7 +237,7 @@ paths:
                   required_components:
                     type: array
                     items:
-                      type: string
+                      $ref: "#/components/schemas/ComponentRef"
                   diagnostics:
                     type: array
                     items:
@@ -282,11 +287,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [assignment]
-                properties:
-                  assignment:
-                    $ref: "#/components/schemas/Assignment"
+                $ref: "#/components/schemas/Assignment"
         "409":
           $ref: "#/components/responses/ProblemError"
 
@@ -313,11 +314,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [assignment]
-                properties:
-                  assignment:
-                    $ref: "#/components/schemas/Assignment"
+                $ref: "#/components/schemas/Assignment"
         "409":
           $ref: "#/components/responses/ProblemError"
 
@@ -427,14 +424,19 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [deployment_id, agent_id, target_state]
                 properties:
                   deployment_id:
                     type: string
+                    format: uuid
                   agent_id:
                     type: string
                     format: uuid
-                  state:
+                  target_state:
                     type: string
+                    enum: [PENDING_OFFLINE, IN_PROGRESS, EFFECTIVE, FAILED, SKIPPED, UNSPECIFIED]
+                  assignment:
+                    $ref: "#/components/schemas/Assignment"
 
   /api/v1/fleet/policies:
     post:
@@ -500,8 +502,14 @@ paths:
             schema:
               type: object
               properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
                 selector:
                   $ref: "#/components/schemas/PolicySelector"
+                clear_selector:
+                  type: boolean
                 desired_revision_id:
                   type: string
                   format: uuid
@@ -509,11 +517,11 @@ paths:
                   type: boolean
       responses:
         "200":
-          description: Policy updated
+          description: Policy updated and evaluated
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Policy"
+                $ref: "#/components/schemas/PolicyUpdateResponse"
         "409":
           $ref: "#/components/responses/ProblemError"
     delete:
@@ -529,7 +537,7 @@ paths:
   /api/v1/fleet/agents/{agentId}/snapshots:
     post:
       tags: [Operations & Diagnostics]
-      summary: Capture bounded live telemetry snapshot (<= 20 items, <= 128KB)
+      summary: Capture bounded live telemetry snapshot (<= 100 items, <= 128KB)
       description: Requires scope `fleet:ops:execute`.
       parameters:
         - $ref: "#/components/parameters/AgentIdParam"
@@ -539,17 +547,21 @@ paths:
           application/json:
             schema:
               type: object
-              required: [pipeline]
               properties:
                 pipeline:
                   type: string
+                  minLength: 1
+                  maxLength: 64
+                  default: traces
                 max_items:
                   type: integer
-                  maximum: 20
-                  default: 10
+                  minimum: 1
+                  maximum: 100
+                  default: 20
                 timeout_ms:
                   type: integer
-                  maximum: 10000
+                  minimum: 100
+                  maximum: 30000
                   default: 5000
       responses:
         "200":
@@ -558,8 +570,11 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [snapshot_id, signal, items, truncated, captured_at]
                 properties:
                   snapshot_id:
+                    type: string
+                  signal:
                     type: string
                   items:
                     type: array
@@ -587,8 +602,14 @@ paths:
               type: object
               required: [snapshot_items, draft_processor_yaml]
               properties:
+                signal:
+                  type: string
+                  minLength: 1
+                  maxLength: 32
+                  default: traces
                 snapshot_items:
                   type: array
+                  maxItems: 20
                   items:
                     type: object
                     additionalProperties: true
@@ -620,7 +641,7 @@ paths:
   /api/v1/fleet/agents/{agentId}/diagnostics:
     get:
       tags: [Operations & Diagnostics]
-      summary: Get bounded component health & redacted error logs (<= 200 lines)
+      summary: Get bounded component health & redacted error logs (<= 1000 lines)
       description: Requires scope `fleet:read`.
       parameters:
         - $ref: "#/components/parameters/AgentIdParam"
@@ -628,8 +649,16 @@ paths:
           in: query
           schema:
             type: integer
-            maximum: 200
-            default: 50
+            minimum: 1
+            maximum: 1000
+            default: 100
+        - name: timeout_ms
+          in: query
+          schema:
+            type: integer
+            minimum: 100
+            maximum: 30000
+            default: 5000
       responses:
         "200":
           description: Diagnostics payload
@@ -637,7 +666,23 @@ paths:
             application/json:
               schema:
                 type: object
+                required:
+                  - agent_id
+                  - overall_healthy
+                  - start_time_unix_nano
+                  - components_health
+                  - error_logs
+                  - truncated
+                  - redacted
+                  - captured_at
                 properties:
+                  agent_id:
+                    type: string
+                    format: uuid
+                  overall_healthy:
+                    type: boolean
+                  start_time_unix_nano:
+                    type: integer
                   components_health:
                     type: array
                     items:
@@ -647,8 +692,13 @@ paths:
                     type: array
                     items:
                       type: string
+                  truncated:
+                    type: boolean
                   redacted:
                     type: boolean
+                  captured_at:
+                    type: string
+                    format: date-time
 
   /api/v1/fleet/agents/{agentId}/restart:
     post:
@@ -682,7 +732,19 @@ paths:
                     format: uuid
                   status:
                     type: string
-                    enum: [PENDING, SENT, IN_PROGRESS, SUCCEEDED, VERIFIED_HEALTHY, FAILED]
+                    enum: [PENDING, VERIFIED_HEALTHY, FAILED]
+                  previous_start_time_unix_nano:
+                    type: integer
+                  new_start_time_unix_nano:
+                    type: integer
+                  requested_at:
+                    type: string
+                    format: date-time
+                  verified_at:
+                    type: string
+                    format: date-time
+                  last_error:
+                    type: string
         "409":
           $ref: "#/components/responses/ProblemError"
 
@@ -707,6 +769,16 @@ paths:
           in: query
           schema:
             type: string
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
         - name: revision_id
           in: query
           schema:
@@ -743,6 +815,16 @@ paths:
           in: query
           schema:
             type: string
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
       responses:
         "200":
           description: Paginated audit events
@@ -831,6 +913,16 @@ components:
         fallback:
           type: string
 
+    ComponentRef:
+      type: object
+      required: [kind, type]
+      properties:
+        kind:
+          type: string
+          enum: [receiver, processor, exporter, connector, extension]
+        type:
+          type: string
+
     CatalogComponentsResponse:
       type: object
       required: [catalog_version, items]
@@ -845,7 +937,7 @@ components:
             properties:
               kind:
                 type: string
-                enum: [receiver, processor, exporter]
+                enum: [receiver, processor, exporter, connector, extension]
               type:
                 type: string
               display_name:
@@ -859,9 +951,6 @@ components:
                   enum: [metrics, logs, traces]
               supervisor_managed:
                 type: boolean
-              default_config:
-                type: object
-                additionalProperties: true
               json_schema:
                 type: object
                 additionalProperties: true
@@ -946,6 +1035,10 @@ components:
         required_components:
           type: array
           items:
+            $ref: "#/components/schemas/ComponentRef"
+        diagnostics:
+          type: array
+          items:
             type: string
 
     RevisionResponse:
@@ -962,18 +1055,22 @@ components:
         required_components:
           type: array
           items:
-            type: string
+            $ref: "#/components/schemas/ComponentRef"
         source:
           type: string
           enum: [RAW_YAML, COMPOSER]
         status:
           type: string
           enum: [VALIDATED]
+        description:
+          type: string
         created_by:
           type: string
         created_at:
           type: string
           format: date-time
+        deduplicated:
+          type: boolean
 
     Assignment:
       type: object
@@ -1018,22 +1115,50 @@ components:
       properties:
         deployment_id:
           type: string
+          format: uuid
         revision_id:
           type: string
           format: uuid
+        revision_hash:
+          type: string
+        force_override:
+          type: boolean
         total_targets:
           type: integer
         status:
           type: string
+          enum: [IN_PROGRESS, COMPLETED, COMPLETED_WITH_FAILURES]
+        summary:
+          type: object
+          additionalProperties:
+            type: integer
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        deduplicated:
+          type: boolean
 
     DeploymentDetail:
       type: object
       properties:
         deployment_id:
           type: string
+          format: uuid
         revision_id:
           type: string
           format: uuid
+        revision_hash:
+          type: string
+        force_override:
+          type: boolean
+        status:
+          type: string
+          enum: [IN_PROGRESS, COMPLETED, COMPLETED_WITH_FAILURES]
         summary:
           type: object
           additionalProperties:
@@ -1052,21 +1177,28 @@ components:
                 type: string
               skip_reason:
                 type: string
+              previous_revision_id:
+                type: string
+                format: uuid
               last_error:
                 type: string
+              updated_at:
+                type: string
+                format: date-time
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
 
     PolicySelector:
       type: object
-      properties:
-        os:
-          type: string
-          enum: [linux, windows]
-        env:
-          type: string
-        host_tags:
-          type: object
-          additionalProperties:
-            type: string
+      description: Flat exact-match selector map (e.g. `os`, `env`, or host tag keys mapped to string values).
+      additionalProperties:
+        type: string
 
     PolicyCreateRequest:
       type: object
@@ -1157,13 +1289,72 @@ components:
         pagination:
           $ref: "#/components/schemas/CursorPagination"
 
+    PolicySummaryItem:
+      type: object
+      required: [policy, matched_count, conflict_count, overridden_manual_count]
+      properties:
+        policy:
+          $ref: "#/components/schemas/PolicyView"
+        matched_count:
+          type: integer
+        conflict_count:
+          type: integer
+        overridden_manual_count:
+          type: integer
+
+    PolicyView:
+      type: object
+      properties:
+        policy_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        selector:
+          $ref: "#/components/schemas/PolicySelector"
+        desired_revision_id:
+          type: string
+          format: uuid
+        enabled:
+          type: boolean
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    PolicyUpdateResponse:
+      type: object
+      required: [policy, matched_agents, conflict_agents, overridden_manual_agents]
+      properties:
+        policy:
+          $ref: "#/components/schemas/PolicyView"
+        matched_agents:
+          type: array
+          items:
+            type: string
+            format: uuid
+        conflict_agents:
+          type: array
+          items:
+            type: string
+            format: uuid
+        overridden_manual_agents:
+          type: array
+          items:
+            type: string
+            format: uuid
+
     PaginatedPoliciesResponse:
       type: object
       properties:
         data:
           type: array
           items:
-            $ref: "#/components/schemas/Policy"
+            $ref: "#/components/schemas/PolicySummaryItem"
         pagination:
           $ref: "#/components/schemas/CursorPagination"
 

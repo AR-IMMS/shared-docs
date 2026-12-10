@@ -1,20 +1,24 @@
 # AR-IMMS Fleet Management — Cross-System Contracts
 
-**Status:** G01.2 target contracts are proposed for joint freeze; not a deployed API claim. Prior registration drafts are historical. Do not implement against superseded examples.
+**Status:** Synced to implemented `core-backend` and `fleet-manager` codebases (Identity, Summary, Runtime Compatibility, Configuration/Composer, Rollout/Policies, Day-2 Operations, and Asset-Agent Lifecycle Cascade).
 
 ## Contract authority
 
 | Concern | Canonical source |
 |---|---|
 | Agent / Enrollment / Credential identity and lifecycle (C01) | [enrollment-identity-v1.md](enrollment-identity-v1.md) |
-| Core–Fleet synchronous wire schema | [fleet.proto](proto/arimms/fleet/v1/fleet.proto) |
-| Core–Fleet synchronous behavior | [grpc-contract-v1.md](grpc-contract-v1.md) |
+| Core–Fleet `FleetService` wire schema (9 RPCs incl. `GetInventorySummary`) | [fleet.proto](proto/arimms/fleet/v1/fleet.proto) |
+| Core–Fleet synchronous gRPC behavior (`FleetService` + Runtime/Config/Rollout/Ops) | [grpc-contract-v1.md](grpc-contract-v1.md) |
+| **Frontend System & Complete API Handoff** | [frontend-fleet-system-handoff.md](frontend-fleet-system-handoff.md) |
 | Native durable lifecycle | [restate-lifecycle-v2.md](restate-lifecycle-v2.md) |
 | Signed enrollment event | [enrollment-event-v2.md](enrollment-event-v2.md) |
 | Transport, PKI and generation | [communication-config-v1.md](communication-config-v1.md) |
+| Identity, Summary, Invitations & Audit OpenAPI v1 | [fleet-identity-inventory-v1.openapi.yaml](../openapi/fleet-identity-inventory-v1.openapi.yaml) |
+| Config, Composer, Rollout, Policies & Day-2 Operations OpenAPI v1 | [fleet-configuration-v1.openapi.yaml](../openapi/fleet-configuration-v1.openapi.yaml) |
+| Asset Topology & Asset-Agent Cascade OpenAPI | [asset-topology.openapi.yaml](../openapi/asset-topology.openapi.yaml) |
 | Agent exchange/recovery and Ingress introspection HTTP | [fleet-agent-http-v1.openapi.yaml](../openapi/fleet-agent-http-v1.openapi.yaml) |
-| Future config (C02) | [configuration-management-v1.md](configuration-management-v1.md) — not G01.2 |
-| Future observations (C03) | [inventory-health-v1.md](inventory-health-v1.md) — not G01.2 |
+| Configuration & rollout design spec (C02 — implemented core flows) | [configuration-management-v1.md](configuration-management-v1.md) |
+| Observations & health design spec (C03 — runtime & summary implemented) | [inventory-health-v1.md](inventory-health-v1.md) |
 | Native OpAMP profile (C04) | [opamp-integration-v1.md](opamp-integration-v1.md) |
 
 Core owns IAM, Node eligibility, business binding and durable business workflows. Fleet owns technical Agent, Enrollment, Credential, gate and desired-config authority; Agent owns local identity and protected credentials. Official Supervisor v0.160.0 owns Collector lifecycle in Fleet-managed mode. No shared database access. See [architecture](../../architecture/fleet-management/overview.md) and [verification](../../integration/fleet-management/verification-matrix.md).
