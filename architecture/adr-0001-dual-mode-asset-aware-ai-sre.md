@@ -131,3 +131,17 @@ stateDiagram-v2
   - [asset-graph-v1.openapi.yaml](../contracts/openapi/asset-graph-v1.openapi.yaml)
   - [monitoring-incident-maintenance-v1.openapi.yaml](../contracts/openapi/monitoring-incident-maintenance-v1.openapi.yaml)
   - [readonly-toolset-v1.schema.json](../contracts/ai-sre/readonly-toolset-v1.schema.json)
+
+---
+
+## 6. Phase 3 Realization (`core-backend` + Restate + `sre-agent`)
+
+When auto-investigation is enabled (`INCIDENT_AUTO_INVESTIGATION_ENABLED=true`):
+
+1. **Outbox-Driven Durable Dispatch:** `POST /api/v1/incidents/{id}/confirm` persists the `CANDIDATE -> OPEN` transition, records an `InvestigationRun` (`REQUESTED`), and writes `incidents.investigation.requested` (`v1`) to `platform_event_outbox` in the same MongoDB transaction.
+2. **Restate Durable Workflow:** `InvestigationDispatchConsumer` submits an HMAC-signed request to public `IncidentInvestigationIngress`, starting private `IncidentInvestigationWorkflow` (`OPEN -> INVESTIGATING`, build depth-2 bounded `InvestigationContext` with explicit `assets[].telemetry` mappings, dispatch `POST /v1/investigations` to `sre-agent`, wait on durable `ctx.promise('report')` vs. timeout).
+3. **3-Stage Read-Only `sre-agent` Budget (12 calls / 60s max):**
+   - **Stage 1 — Deterministic Prefetcher (`4` calls, `0` LLM):** `get_incident`, `get_asset_graph`, `get_asset_health` (`staleness_s > 90` or missing series locked into `missing_data[]` before LLM invocation), and `get_rca_ranking` (`arimms_dp.rca.topology_pagerank` over Asset Graph edges).
+   - **Stage 2 — Read-Only Investigator Loop (up to `7` calls):** `gemini-2.5-flash` (when `GEMINI_API_KEY` is configured) or `deterministic-baseline-v1` queries Prometheus/Loki/Tempo/Drain3/anomaly scores over GET-only HTTP with host allowlisting; hallucinated `evidence_refs` or out-of-subgraph `root_asset_ref`s are dropped with deterministic top-3 RCA fallback.
+   - **Stage 3 — BM25 Checklist Generator (`1` call, `0` LLM):** Okapi BM25 over static human-action Markdown runbooks in `definitions/runbooks/*.md` produces `checklist_draft[]`.
+4. **Callback & Signal:** `sre-agent` posts the schema-validated `InvestigationReport` to `POST /api/v1/incidents/{id}/investigations`, marks the `InvestigationRun` `COMPLETED`, emits SSE `incident.investigation_ready`, and signals Restate `IncidentInvestigationIngress.signalReport`.

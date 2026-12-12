@@ -159,7 +159,7 @@ paths:
         - $ref: './core-api-baseline.openapi.yaml#/components/parameters/LastEventId'
       responses:
         '200':
-          description: SSE stream (`incident.candidate_created`, `incident.status_changed`, `incident.investigation_ready`, `incident.recovery_observed`).
+          description: SSE stream (`incident.candidate_created`, `incident.status_changed`, `incident.investigation_requested`, `incident.investigation_started`, `incident.investigation_ready`, `incident.investigation_failed`, `incident.recovery_observed`).
           content:
             text/event-stream:
               schema:
@@ -214,7 +214,7 @@ paths:
                 reason: { type: string, maxLength: 1000 }
       responses:
         '200':
-          description: Incident confirmed (`OPEN` -> Restate dispatches `INVESTIGATING`).
+          description: Incident confirmed. Returns `OPEN`; when auto-investigation is enabled, Core asynchronously transitions to `INVESTIGATING` and dispatches the read-only `sre-agent`.
           content:
             application/json:
               schema:
@@ -872,6 +872,19 @@ components:
             wall_clock_ms: { type: integer, minimum: 0 }
         generated_at: { type: string, format: date-time }
 
+    InvestigationRun:
+      type: object
+      additionalProperties: false
+      required: [investigation_id, status, requested_at]
+      properties:
+        investigation_id: { type: string }
+        status:
+          type: string
+          enum: [REQUESTED, RUNNING, COMPLETED, FAILED, TIMED_OUT]
+        requested_at: { type: string, format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+        failure_code: { type: [string, 'null'] }
+
     IncidentDetail:
       allOf:
         - $ref: '#/components/schemas/IncidentSummary'
@@ -887,6 +900,9 @@ components:
             investigations:
               type: array
               items: { $ref: '#/components/schemas/InvestigationReport' }
+            investigation_runs:
+              type: array
+              items: { $ref: '#/components/schemas/InvestigationRun' }
             maintenance_activity_ids:
               type: array
               items: { type: string }
