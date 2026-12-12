@@ -13,7 +13,7 @@
 | Native durable lifecycle | [restate-lifecycle-v2.md](restate-lifecycle-v2.md) |
 | Signed enrollment event | [enrollment-event-v2.md](enrollment-event-v2.md) |
 | Transport, PKI and generation | [communication-config-v1.md](communication-config-v1.md) |
-| Identity, Summary, Invitations & Audit OpenAPI v1 | [fleet-identity-inventory-v1.openapi.yaml](../openapi/fleet-identity-inventory-v1.openapi.yaml) |
+| Identity, Summary, Invitations, Bootstrap & Audit OpenAPI v1 | [fleet-identity-inventory-v1.openapi.yaml](../openapi/fleet-identity-inventory-v1.openapi.yaml) |
 | Config, Composer, Rollout, Policies & Day-2 Operations OpenAPI v1 | [fleet-configuration-v1.openapi.yaml](../openapi/fleet-configuration-v1.openapi.yaml) |
 | Asset Topology & Asset-Agent Cascade OpenAPI | [asset-topology.openapi.yaml](../openapi/asset-topology.openapi.yaml) |
 | Agent exchange/recovery and Ingress introspection HTTP | [fleet-agent-http-v1.openapi.yaml](../openapi/fleet-agent-http-v1.openapi.yaml) |

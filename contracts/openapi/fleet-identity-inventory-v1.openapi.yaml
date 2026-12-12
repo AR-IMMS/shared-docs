@@ -17,6 +17,7 @@ servers:
 
 tags:
   - name: Enrollment Invitations
+  - name: Fleet Bootstrap
   - name: Agent Inventory
   - name: Runtime & Compatibility
   - name: Asset Associations
@@ -338,6 +339,104 @@ paths:
               schema:
                 $ref: "#/components/schemas/OperationStatusResponse"
         "404":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/bootstrap/ca/fleet.crt:
+    get:
+      tags: [Fleet Bootstrap]
+      summary: Download public Fleet Root CA certificate (PEM)
+      description: |
+        Public raw-response endpoint (`@PublicRoute()`, `@RawResponse()`) serving the public X.509 Fleet Root CA PEM certificate.
+        Rejects any source containing private key material with `503`. Returns raw PEM text (not wrapped in Core's `{ data, meta }` JSON envelope).
+      security: []
+      responses:
+        "200":
+          description: Public Fleet Root CA certificate (PEM)
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: public, max-age=3600
+          content:
+            application/x-pem-file:
+              schema:
+                type: string
+        "404":
+          $ref: "#/components/responses/ProblemError"
+        "503":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/bootstrap/ca/ingress.crt:
+    get:
+      tags: [Fleet Bootstrap]
+      summary: Download public OTLP Ingress Root CA certificate (PEM)
+      description: |
+        Public raw-response endpoint (`@PublicRoute()`, `@RawResponse()`) serving the public X.509 OTLP Ingress Root CA PEM certificate.
+        Rejects any source containing private key material with `503`. Returns raw PEM text (not wrapped in Core's `{ data, meta }` JSON envelope).
+      security: []
+      responses:
+        "200":
+          description: Public OTLP Ingress Root CA certificate (PEM)
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: public, max-age=3600
+          content:
+            application/x-pem-file:
+              schema:
+                type: string
+        "404":
+          $ref: "#/components/responses/ProblemError"
+        "503":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/bootstrap/install.ps1:
+    get:
+      tags: [Fleet Bootstrap]
+      summary: Render Windows PowerShell one-liner bootstrap installer
+      description: |
+        Public raw-response endpoint (`@PublicRoute()`, `@RawResponse()`) returning a PowerShell script for Administrator terminals.
+        Requires `$env:AR_IMMS_FLEET_INVITATION_TOKEN` on the target node (never passed as a URL query parameter).
+        Downloads `agentctl-windows-amd64.exe` and `SHA256SUMS.txt` from GitHub Releases, verifies SHA-256, fetches `/api/v1/fleet/bootstrap/ca/fleet.crt` and `ingress.crt`, runs `agentctl install`, `agentctl enroll --provision-supervisor`, and `agentctl status`.
+      security: []
+      responses:
+        "200":
+          description: Windows PowerShell installation and enrollment script
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+          content:
+            text/plain:
+              schema:
+                type: string
+        "503":
+          $ref: "#/components/responses/ProblemError"
+
+  /api/v1/fleet/bootstrap/install.sh:
+    get:
+      tags: [Fleet Bootstrap]
+      summary: Render Linux Bash one-liner bootstrap installer
+      description: |
+        Public raw-response endpoint (`@PublicRoute()`, `@RawResponse()`) returning a POSIX/Bash installer script (LF line endings) for root terminals.
+        Requires `AR_IMMS_FLEET_INVITATION_TOKEN` in environment (never passed as a URL query parameter).
+        Downloads `agentctl-linux-amd64` and `SHA256SUMS.txt` from GitHub Releases, verifies SHA-256 with `sha256sum -c`, fetches `/api/v1/fleet/bootstrap/ca/fleet.crt` and `ingress.crt`, runs `agentctl install`, `agentctl enroll --provision-supervisor`, and `agentctl status`.
+      security: []
+      responses:
+        "200":
+          description: Linux Bash installation and enrollment script
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+          content:
+            text/x-shellscript:
+              schema:
+                type: string
+        "503":
           $ref: "#/components/responses/ProblemError"
 
 components:
