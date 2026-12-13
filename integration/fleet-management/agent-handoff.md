@@ -1,6 +1,6 @@
 # Telemetry Agent handoff to Fleet Management
 
-> G01.2 current handoff: keep Agent exchange/recovery wire and `--re-enroll` unchanged; use targeted invitation from Core with persisted Agent ID. No gRPC client in Agent. Test strict JSON, lost response, restart, both scoped credentials and revoke/re-enroll on real Fleet/Core. Earlier PR #40 and migration statements below are historical, not G01.2 requirements.
+> Current handoff: keep Agent exchange/recovery wire ([fleet-agent-http-v1.openapi.yaml](../../contracts/openapi/fleet-agent-http-v1.openapi.yaml)) and `--re-enroll` unchanged; use targeted invitation from Core with persisted Agent ID. No gRPC client in Agent. Collector Restart over OpAMP is implemented via `OperationsService/RestartCollector`. Earlier PR #40 and migration statements below are historical.
 
 **Status:** Current Agent evidence plus ACCEPTED target boundaries.
 [Canonical contracts](../../contracts/fleet-management/README.md).

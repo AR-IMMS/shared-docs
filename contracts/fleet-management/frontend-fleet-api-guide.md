@@ -86,8 +86,10 @@ Gọi `POST /api/v1/fleet/composer/compile`:
 - **Gán đơn lẻ:** `PUT /api/v1/fleet/agents/:agentId/assignment` với `{ "revision_id": "<uuid>" }` (hỗ trợ cả `linux` và `windows`).
 - **Đẩy hàng loạt:** `POST /api/v1/fleet/deployments` với `{ "revision_id": "<uuid>", "target_agent_ids": [...] }`.
 - **Poll trạng thái:** Gọi `GET /api/v1/fleet/agents/:agentId/assignment` (hoặc `GET /api/v1/fleet/deployments/:deploymentId`):
-  - Vòng đời chuẩn: `DESIRED` → `RECEIVED` → `APPLYING` → `APPLIED` → **`EFFECTIVE`** (hoặc `FAILED` kèm `last_error`).
-  - **Lưu ý hiển thị hash:** `reported_hash` khớp với `desired_hash` (`sha256` của revision), còn `effective_hash` là SHA-256 của cấu hình đã merge trên Collector (khác với `desired_hash` vì có thêm phần local/minimal của Supervisor). Khi `state === "EFFECTIVE"` và `reported_hash === desired_hash` là đã hội tụ thành công.
+  - **Assignment (`state`):** `PENDING` → **`CONVERGED`** (hoặc **`ERROR`** kèm `last_error`). `managed_by` là `MANUAL` hoặc `POLICY`.
+  - **Bulk Deployment (`deployments/:deploymentId`):** `targets[].state` là `QUEUED` | `DISPATCHED` | `SKIPPED`, kèm `targets[].assignment_state` (`PENDING` | `CONVERGED` | `ERROR`). `summary` gồm `total`, `queued`, `dispatched`, `skipped`, `pending`, `converged`, `error`.
+  - **Policy (`policies`):** Dùng deterministic tie-breaking (độ đặc hiệu selector giảm dần → `updated_at` giảm dần → `policy_id` tăng dần) và trả `overridden_warnings[]` (cảnh báo khi có Policy cụ thể hơn thắng thế).
+  - **Lưu ý hiển thị hash:** `reported_hash` khớp với `desired_hash` (`sha256` của revision), còn `effective_hash` là SHA-256 của cấu hình đã merge trên Collector (khác với `desired_hash` vì có thêm phần local/minimal của Supervisor). Khi `state === "CONVERGED"` và `reported_hash === desired_hash` là đã hội tụ thành công.
 
 ### Bước 5 — Diagnostics, Snapshot & Native Restart
 - **Diagnostics:** `GET /api/v1/fleet/agents/:agentId/diagnostics?max_log_lines=50` để xem health từng component và log đã redact.

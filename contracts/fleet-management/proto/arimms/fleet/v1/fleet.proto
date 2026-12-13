@@ -8,7 +8,6 @@ option go_package = "github.com/AR-IMMS/fleet-manager/internal/gen/fleet/v1;flee
 
 // Internal unary API for Core Backend over mTLS. The authenticated Core
 // service identity is derived from TLS, never from a request field.
-// Restate lifecycle handlers remain a separate durable transport.
 // Unless explicitly optional, application-level validation requires meaningful
 // field values; proto3 itself does not enforce these requirements.
 service FleetService {
@@ -19,10 +18,6 @@ service FleetService {
   // Cancels an unconsumed invitation without revoking an enrollment.
   rpc CancelInvitation(CancelInvitationRequest)
       returns (CancelInvitationResponse);
-
-  // Returns the secret-free historical result of an enrollment operation.
-  rpc GetEnrollmentOperation(GetEnrollmentOperationRequest)
-      returns (GetEnrollmentOperationResponse);
 
   // Returns the registered Agent and its representative enrollment.
   rpc GetAgent(GetAgentRequest)
@@ -37,17 +32,12 @@ service FleetService {
   rpc GetActiveAgentByNode(GetActiveAgentByNodeRequest)
       returns (GetActiveAgentByNodeResponse);
 
-  // Fences new invitations and exchanges, acquires operation ownership,
-  // and captures the original gate state and active enrollment snapshot.
-  // Identical replay returns the original snapshot without reacquiring ownership.
-  rpc CloseEnrollmentGate(CloseEnrollmentGateRequest)
-      returns (CloseEnrollmentGateResponse);
-
-  // Commits or compensates the acquired gate transition, verifies ownership
-  // and version, and releases ownership. The target state is OPEN or CLOSED;
-  // COMPLETED is an operation outcome, not a gate state.
-  rpc CompleteEnrollmentGate(CompleteEnrollmentGateRequest)
-      returns (CompleteEnrollmentGateResponse);
+  // Idempotently revokes an enrolled Agent's active enrollment + credentials
+  // and/or cancels any pending invitations for a Node.
+  // Accepts empty agent_id and enrollment_id when node_id only has PENDING
+  // invitations (cancels pending invitations and returns OK).
+  rpc RevokeAgent(RevokeAgentRequest)
+      returns (RevokeAgentResponse);
 
   // Returns an aggregated inventory summary across registered Fleet-managed Agents.
   rpc GetInventorySummary(GetInventorySummaryRequest)
@@ -72,15 +62,9 @@ enum TrustStatus {
   TRUST_STATUS_UNKNOWN = 3;
 }
 
-enum GateState {
-  GATE_STATE_UNSPECIFIED = 0;
-  GATE_STATE_OPEN = 1;
-  GATE_STATE_CLOSED = 2;
-}
-
 message CreateInvitationRequest {
-  // Stable Core business operation ID; nonempty, at most 128 characters.
-  string operation_id = 1;
+  reserved 1;
+  reserved "operation_id";
   // Core-owned Node reference; nonempty and without surrounding whitespace.
   string node_id = 2;
   // Core-authenticated human/service actor; 1..128 characters, not TLS identity.
@@ -96,7 +80,8 @@ message CreateInvitationRequest {
 }
 
 message CreateInvitationResponse {
-  string operation_id = 1;
+  reserved 1;
+  reserved "operation_id";
   string invitation_id = 2;
   string node_id = 3;
   // PENDING on success, including eligible idempotent replay.
@@ -109,31 +94,13 @@ message CreateInvitationResponse {
 
 message CancelInvitationRequest {
   string invitation_id = 1;
-  string operation_id = 2;
+  reserved 2;
+  reserved "operation_id";
 }
 
 // Repeated cancellation of the same cancelled/expired invitation succeeds;
 // an exchanged invitation cannot be cancelled.
 message CancelInvitationResponse {}
-
-message GetEnrollmentOperationRequest {
-  string operation_id = 1;
-}
-
-message GetEnrollmentOperationResponse {
-  EnrollmentOperation operation = 1;
-}
-
-message EnrollmentOperation {
-  string operation_id = 1;
-  string invitation_id = 2;
-  string node_id = 3;
-  EnrollmentOperationStatus status = 4;
-  // Both fields present exactly when status is EXCHANGED. They identify
-  // the historical exchange, even if the Agent later re-enrolls or is revoked.
-  optional string agent_id = 5;
-  optional string enrollment_id = 6;
-}
 
 message GetAgentRequest {
   // Canonical lowercase UUID, stable across authorized re-enrollment.
@@ -181,38 +148,18 @@ message GetActiveAgentByNodeResponse {
   AgentView agent = 1;
 }
 
-message CloseEnrollmentGateRequest {
-  string node_id = 1;
-  string operation_id = 2;
-}
-
-// Immutable snapshot captured when a gate operation acquires ownership.
-message ActiveEnrollment {
+message RevokeAgentRequest {
+  // Optional when node_id only has PENDING invitations and no enrolled agent yet.
+  // When provided, enrollment_id must also be provided (and vice versa).
   string agent_id = 1;
   string enrollment_id = 2;
+  // Optional when agent_id and enrollment_id are provided; required when they are empty.
+  string node_id = 3;
+  // Optional audit/diagnostic reason (e.g. MANUAL_UNLINK, ASSET_UNMAPPED, ASSET_RETIRED, ASSET_PURGED).
+  string reason = 4;
 }
 
-message CloseEnrollmentGateResponse {
-  string node_id = 1;
-  string operation_id = 2;
-  // Positive fencing version, <= 9007199254740991 for existing JS workflows.
-  int64 gate_version = 3;
-  GateState previous_state = 4;
-  // Absent if no active enrollment existed at acquisition time.
-  ActiveEnrollment active_enrollment = 5;
-}
-
-message CompleteEnrollmentGateRequest {
-  string node_id = 1;
-  string operation_id = 2;
-  // Exact version returned by CloseEnrollmentGate.
-  int64 gate_version = 3;
-  // Desired final gate state. UNSPECIFIED is invalid.
-  GateState state = 4;
-}
-
-// Identical replay succeeds; changed state, version or ownership conflicts.
-message CompleteEnrollmentGateResponse {}
+message RevokeAgentResponse {}
 
 message GetInventorySummaryRequest {}
 

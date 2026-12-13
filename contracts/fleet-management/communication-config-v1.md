@@ -1,18 +1,18 @@
 # Core–Fleet Communication Configuration — v1
 
-**Status:** proposed for G01.2 freeze. No deployment changes are made by this document.
-**Authority:** transport configuration, service identity and code generation workflow. Wire contracts are the [proto](proto/arimms/fleet/v1/fleet.proto), [gRPC behavior](grpc-contract-v1.md), [native lifecycle](restate-lifecycle-v2.md), and [event](enrollment-event-v2.md).
+**Status:** Synced to implemented `core-backend` and `fleet-manager` setup. No deployment changes are made by this document.
+**Authority:** transport configuration, service identity and code generation workflow. Wire contracts are the [proto](proto/arimms/fleet/v1/fleet.proto), [gRPC behavior](grpc-contract-v1.md), and [NATS JetStream events](enrollment-event-v2.md).
 
 ## 1. Existing transport boundaries
 
 | Path | Protocol | Decision |
 |---|---|---|
 | Frontend → Core | REST | Keep |
-| Core → Fleet synchronous commands/queries | gRPC unary over mTLS | Replace Core-only internal REST |
-| Core → Fleet native lifecycle | Restate SDK | Keep private service |
-| Fleet → Core enrollment notification | Existing signed Restate event | Keep, payload v2 |
-| Agent enrollment/recovery → Fleet | HTTPS | Keep |
-| Supervisor → Fleet | OpAMP WSS | Keep |
+| Core → Fleet synchronous commands/queries | gRPC unary over mTLS (`:18083`) | Active (`FleetService`, `AgentRuntimeService`, `ConfigurationService`, `RolloutService`, `OperationsService`) |
+| Fleet ↔ Core async enrollment & revocation | NATS JetStream (`FLEET_EVENTS`: `fleet.enrollment.completed`, `fleet.agent.revoked`) | Active (with `RevokeAgent` gRPC fallback when `NATS_URL` unset) |
+| Fleet bulk rollout fan-out | NATS JetStream (`FLEET_COMMANDS`: `fleet.rollout.reconcile.>`) | Active (`WorkQueuePolicy`, 8 workers) |
+| Agent enrollment/recovery → Fleet | HTTPS (`:18081`) | Keep |
+| Supervisor → Fleet | OpAMP WSS (`:18082`) | Keep |
 | Collector → OTLP ingress; ingress → Fleet introspection | Existing OTLP; HTTPS mTLS | Keep |
 
 ## 2. PKI and config
@@ -31,7 +31,7 @@ Reuse existing three CAs and leaf certificates from `ar-imms-infra/pki/config.ex
 | Core `FLEET_CLIENT_CERTIFICATE_FILE` | Reuse `/run/fleet/tls/core-client.crt` |
 | Core `FLEET_CLIENT_KEY_FILE` | Reuse `/run/fleet/tls/core-client.key` |
 
-Proposed simplification: reuse existing Fleet HTTP TLS file settings as input to a separate strict gRPC TLS configuration rather than adding duplicate gRPC certificate variables. HTTP's optional client-auth policy must NOT be reused for gRPC. Validate required gRPC config at startup. Keep ports 18081 (HTTPS), 18082 (OpAMP), existing Restate and ingress endpoints. Do not publish 18083 externally or route via Traefik. Use host-side loopback only if a local smoke test requires it. Set Core target using actual network DNS name; never disable hostname verification.
+Proposed simplification: reuse existing Fleet HTTP TLS file settings as input to a separate strict gRPC TLS configuration rather than adding duplicate gRPC certificate variables. HTTP's optional client-auth policy must NOT be reused for gRPC. Validate required gRPC config at startup. Keep ports 18081 (HTTPS), 18082 (OpAMP), and ingress endpoints, plus `NATS_URL` for JetStream (`FLEET_EVENTS` and `FLEET_COMMANDS`). Do not publish 18083 externally or route via Traefik. Use host-side loopback only if a local smoke test requires it. Set Core target using actual network DNS name; never disable hostname verification.
 
 After both adapters are implemented, replace `FLEET_MANAGER_BASE_URL` in Core and infra where used for migrated calls; do not remove URLs used by remaining protocols. Update `deploy/compose.yaml`, `compose.local.yaml`, `compose.production.yaml`, applicable durability overlays/env templates and bootstrap/test scripts; review actual uses first. Do not apply runtime configuration ahead of compatible image availability. CI verifies missing cert, wrong CA, valid but unauthorized Ingress client, wrong hostname, valid Core and listener privacy.
 

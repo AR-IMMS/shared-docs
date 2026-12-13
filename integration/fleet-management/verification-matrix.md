@@ -27,11 +27,11 @@ PR-head race checks passed both OS; integration push race checks were skipped.
 | Milestone | Observable result |
 |---|---|
 | Contract | Buf lint/build/generate; same shared revision, Go/TS compile, optional/enum/int64 roundtrip. |
-| gRPC + mTLS | Eight RPCs; Core certificate allowed; missing/wrong CA, wrong hostname and Ingress client rejected. |
-| Enrollment | Ordinary new Agent, targeted same-Agent/same-Node after revoke, wrong target/Node and ordinary reuse rejected; retry after lost create response preserves target. |
-| Exact generation | Status, Agent query, gate and signed event agree on Enrollment ID; stale unlink/event cannot touch newer generation; cross-transport close/complete replay uses same history. |
+| gRPC + mTLS | `FleetService` (7 RPCs) + domain services (`AgentRuntimeService`, `ConfigurationService`, `RolloutService`, `OperationsService`); Core certificate allowed; missing/wrong CA, wrong hostname and Ingress client rejected. |
+| Enrollment | Ordinary new Agent, targeted same-Agent/same-Node after revoke, wrong target/Node and ordinary reuse rejected; `CancelInvitation` (`DELETE /invitations/:id` -> `204`). |
+| Exact generation | `GetAgent`, `RevokeAgent`, and NATS JetStream `fleet.enrollment.completed` / `fleet.agent.revoked` agree on Enrollment ID; stale unlink/event cannot touch newer generation. |
 | Native E2E | Actual Core → Fleet → Agent; recover original attempt, Supervisor WSS + OTLP delivery, revoke both credentials, re-enroll same Agent new enrollment; restart continuity. |
-| Cutover | No Core-only REST routes/clients; preserve Agent/Ingress HTTP; coordinated disposable DB/outbox/journal reset; CI Windows/Linux evidence. |
+| Cutover | Preserve Agent/Ingress HTTP; NATS JetStream `FLEET_EVENTS` & `FLEET_COMMANDS` active; CI Windows/Linux evidence. |
 
 G01.1 local tests reported PASS for Fleet/Mongo/official Supervisor; native cross-repo E2E and hosted CI still pending. No G01.2 result is claimed. Immediate live-session disconnect and advanced inventory/config are later goals.
 
@@ -41,7 +41,7 @@ G01.1 local tests reported PASS for Fleet/Mongo/official Supervisor; native cros
 |---|---|---|---|
 | Enrollment, approval and connection | Core-authorized invitation, atomic exchange/recovery, stable installation and authenticated UID binding; replay rejected | C01/C04 | NOT VERIFIED |
 | Health, capabilities and inventory | Authenticated scoped evidence, provenance/freshness; partial/failed/old snapshots preserve newer records | C03/C04 | NOT VERIFIED |
-| Configuration publication/application | Durable desired/publication mapping, connected-session update, CAS/idempotency, unchanged no-op; actual OTLP sink reception | C02/C04 | NOT VERIFIED |
+| Configuration publication/application | Durable desired/publication mapping, live-session update, CAS/idempotency, unchanged no-op; actual OTLP sink reception | C02/C04 | NOT VERIFIED |
 | Connection loss during apply | Outcome stays UNKNOWN until observed; restart/reconnect resolves hash against durable history and latest desired | C02/C04 | NOT VERIFIED |
 | Invalid configuration/rollback | Previous working hash attributed correctly; latest desired not falsely APPLIED; collection/delivery restored | C02/C04 | NOT VERIFIED |
 | Online credential revocation | Persist revoke before disconnect; matching sessions close; reconnect/config delivery denied | C01/C04 | NOT VERIFIED |

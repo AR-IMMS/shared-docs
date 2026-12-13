@@ -135,7 +135,7 @@ sequenceDiagram
     end
 ```
 
-- Outbox-style wakeup may push to connected Supervisor. A missed event or Fleet restart **must not lose** the latest config: reconnect and periodic/resume reconciliation read persisted desired state.
+- Reconciliation workers (e.g., `DeploymentWorkerPool` via NATS JetStream `FLEET_COMMANDS`) push desired configs to live Supervisor sessions. A missed event or Fleet restart **must not lose** the latest config: reconnect and periodic/resume reconciliation read persisted desired state.
 - Failed/missing report is not proof apply failed; record UNKNOWN with evidence freshness.
 - Never report revision 20 applied solely because a connection was alive or Collector was ready.
 - Invalid remote config: Supervisor's actual pinned rollback behavior determines observation. Fleet preserves **latest desired** separately from **last observed working**. Policy for repeatedly retrying a known-bad desired revision is **OPEN**; avoid restart loops.
@@ -159,7 +159,7 @@ Core stores actor decision and `operation_id`; Fleet stores desired revision adm
 
 - Two concurrent commands with same `expected_revision`: one succeeds; stale command conflicts.
 - Duplicate `operation_id` stable; changed body conflicts; no-op does not restart unnecessarily.
-- New desired revision reaches **already connected** Supervisor, not only on reconnection.
+- New desired revision reaches **already live** Supervisor sessions, not only on reconnection.
 - Fleet restart while send pending does not lose intent; reconnect with old hash sees latest desired.
 - Bad config rollback accurately reports last observed working hash/revision and does not claim latest desired applied.
 - Collector actual OTLP sink E2E distinct from protocol APPLIED.
@@ -170,7 +170,7 @@ Core stores actor decision and `operation_id`; Fleet stores desired revision adm
 - F01: exact typed intent kinds, versioned per-kind schemas, security/target endpoint policy, supported receiver capability catalog.
 - F02: component ownership and local/remote merge precedence under pinned Supervisor v0.160.0; avoid duplicate pipelines.
 - F03: effective config reporting/redaction and meaning of hash, remote content canonicalization, collision/duplicate publication policy.
-- F04: live-update event source (Core→Fleet) and push mechanism to connected WSS sessions; persistent reconciliation trigger.
+- F04: live-update trigger (NATS JetStream `FLEET_COMMANDS` / NATS Core `fleet.conn.<agent_id>.cmd`) and push mechanism to live WSS sessions; persistent reconciliation trigger.
 - F05: failed-desired retry/backoff/quarantine and rollback acknowledgement semantics.
 - F06: exporter dependency endpoint discovery and safe uninstall when config reference is central; offline policy.
 - F07: trusted Core→Fleet actor delegation/service authentication, exact paths and error codes; audit/outbox and retention.

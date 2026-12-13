@@ -29,9 +29,8 @@ execution audit correlate by operation IDs.
 ```mermaid
 flowchart LR
     User[Operator] --> Core[Core Backend]
-    Core <-->|gRPC mTLS| Fleet[Fleet Management Server]
-    Core <-->|Native durable workflows and signed events| Restate[Restate]
-    Restate <--> Fleet
+    Core <-->|gRPC mTLS :18083| Fleet[Fleet Management Server]
+    Core <-->|"NATS JetStream FLEET_EVENTS"| Fleet
     Agent[Telemetry Agent] -->|Enrollment and observations| Fleet
     Agent -->|Provision and contain| Sup[Official OpAMP Supervisor]
     Fleet <-->|Native OpAMP WSS| Sup
@@ -66,22 +65,14 @@ Agent through its scoped credential, not a credential itself. The first UID is p
 See [C01](../../contracts/fleet-management/enrollment-identity-v1.md) and
 [C03](../../contracts/fleet-management/inventory-health-v1.md) for canonical rules.
 
-## G01.2 cutover and evidence
+## Cutover and runtime status
 
-Use the [communication contract](../../contracts/fleet-management/communication-config-v1.md) and [contract index](../../contracts/fleet-management/README.md). G01.2 is a coordinated development cutover: no dual Core–Fleet transport/version, no identity migration/backfill. Do not delete retained data automatically. The historical local/Core-backed Collector modes are not additional G01.2 implementation targets; preserve one Collector lifecycle owner and unchanged Agent HTTP behavior.
+Use the [communication contract](../../contracts/fleet-management/communication-config-v1.md) and [contract index](../../contracts/fleet-management/README.md). Core–Fleet synchronous APIs use mTLS gRPC (`:18083`), async enrollment/revocation events use NATS JetStream (`FLEET_EVENTS`), and bulk rollout fan-out uses NATS JetStream (`FLEET_COMMANDS`).
 
-Agent-managed Windows Exporter, Libre Hardware Monitor and Node Exporter,
-CLI compatibility, SQLite history, protected secrets and Operations safety remain
-required. Dependency teardown must respect live/fallback configuration references.
+Agent-managed Windows Exporter, Libre Hardware Monitor and Node Exporter, CLI compatibility, SQLite history, protected secrets and Operations safety remain required. Dependency teardown must respect live/fallback configuration references.
 
-**Mock Fleet: PASS** for the recorded provisional Agent integration tests.
-**Production Fleet/NestJS integration: NOT VERIFIED.** This is not a claim that
-a production Fleet service exists or that draft APIs conform.
-See the [verification matrix](../../integration/fleet-management/verification-matrix.md).
+See the [verification matrix](../../integration/fleet-management/verification-matrix.md) for current integration evidence.
 
 ## Proposed and open work
 
-PROPOSED payloads and endpoints require owner approval. OPEN items include auth
-rotation, authorized UID replacement, composition/component ownership and future
-reporting/retention policy. Resolve them in C01–C04, not in this overview. Remote package
-updates and OpAMP Collector restart commands are deferred baseline capabilities.
+OPEN items include credential rotation, authorized UID replacement, multi-fragment composition, and future reporting/retention policy. Resolve them in C01–C04, not in this overview. Native OpAMP Collector restart (`OperationsService/RestartCollector`) is implemented for live Supervisor sessions.
