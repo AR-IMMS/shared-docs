@@ -110,7 +110,7 @@ Agent capabilities may include `managed_dependencies` (`windows_exporter`, `libr
 
 ```text
 agent_process:       HEALTHY | UNHEALTHY | UNKNOWN
-supervisor_session:  CONNECTED | DISCONNECTED | UNKNOWN
+supervisor_session:  ONLINE | OFFLINE | UNKNOWN
 collector_readiness: READY | NOT_READY | UNKNOWN
 config_observation:  APPLIED_CURRENT | APPLIED_OLDER | FAILED | UNKNOWN
 collection_evidence: PRESENT | ABSENT | UNKNOWN
