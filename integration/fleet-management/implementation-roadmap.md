@@ -1,6 +1,6 @@
 # Fleet Management implementation roadmap
 
-> The original B+ checkpoints below are historical planning. For G01.2 use the following order: freeze shared contracts and generation/config, implement Fleet technical identity and gRPC, implement Core adapter and durable replay, align native Restate/event, then run real native E2E and remove Core-only REST. G01.3–G01.6 extend visibility; G02 covers remote configuration. No migration or legacy coexistence is required for disposable G01.2 dev state.
+> The original B+ checkpoints below are historical planning. Current implementation uses mTLS gRPC (`FleetService`, `AgentRuntimeService`, `ConfigurationService`, `RolloutService`, `OperationsService`) and NATS JetStream (`FLEET_EVENTS`, `FLEET_COMMANDS`). No migration or legacy coexistence is required for disposable dev state.
 
 **Status:** PROPOSED implementation sequence under ACCEPTED B+ ownership.
 [Contracts are authoritative](../../contracts/fleet-management/README.md);
@@ -11,7 +11,7 @@ this roadmap does not approve their draft wire details.
 | Order | Deliverable | Dependencies / decision gate | Acceptance |
 |---|---|---|---|
 | 1 | Enrollment and authenticated session vertical slice | Approve C01 exchange/recovery proof, Core service authentication and UID binding | One invitation exchange; same-attempt recovery; protected Agent credential; authenticated official Supervisor session; replay and wrong binding rejected |
-| 2 | Durable configuration publication | Approve C02 intent schemas, revision/hash semantics and C04 composition boundary | CAS/idempotency; persist publication before send; update an already-connected Supervisor; actual Collector-to-OTLP delivery |
+| 2 | Durable configuration publication | Approve C02 intent schemas, revision/hash semantics and C04 composition boundary | CAS/idempotency; persist publication before send; update an already-live Supervisor; actual Collector-to-OTLP delivery |
 | 3 | Reconnect, rollback and credential enforcement | Checkpoints 1–2; approve revocation/rotation and failed-desired retry policy | Fleet restart preserves attribution; disconnect remains UNKNOWN until evidence; invalid config restores working collection; revoke closes sessions and rejects reconnect |
 | 4 | Inventory and health projection | Approve C03 payload, scope, ordering and freshness | COMPLETE/PARTIAL/FAILED preserved; old snapshots cannot delete newer resources; stale evidence becomes UNKNOWN |
 | 5 | Production interoperability and controlled cutover | Operational Fleet/Core; approved migration and configuration dependencies | Native Windows/Linux integration; legacy/current Core-backed behavior preserved; exclusive Collector ownership; rollback exercised |

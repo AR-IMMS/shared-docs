@@ -15,7 +15,7 @@ Asset & Topology provides the inventory and confirmed physical placement model:
 - Racks occupy one grid cell in a Room and have a U capacity. Rack location history is retained.
 - Assets have stable IDs and lifecycle state. An Asset can be unassigned or occupy one U in a Rack. Asset placement history is retained.
 - Rack and Asset QR mappings resolve to the current canonical target. QR labels can be exported.
-- Node retirement and unassignment can have durable pending operations that an administrator can inspect and retry.
+- Asset unmapping, retirement, and purging execute atomically inside MongoDB transactions, revoking any active Fleet Agent binding locally and emitting `fleet.agent.revoked` via transactional outbox + NATS JetStream.
 
 The frontend displays the confirmed state returned by Core. Client-side checks and map previews help users, but Core validates bounds, overlap, occupancy, lifecycle rules, and authorization when a command is submitted.
 
@@ -33,7 +33,7 @@ Successful responses use the response schemas/envelopes defined by this OpenAPI 
 | --- | --- | --- |
 | Load inventory | `GET /assets`, `GET /assets/{asset_id}` | List/filter/paginate Assets or load one Asset with its current placement. List filters include type, lifecycle state, Rack, placement status, and search. |
 | Register or edit an Asset | `POST /assets`, `PATCH /assets/{asset_id}` | Register an Asset or update descriptive fields. Type is immutable; omitted fields stay unchanged; explicit `null` clears optional Model or serial number fields where allowed. |
-| Retire an Asset | `POST /assets/{asset_id}/retire` | Request retirement of an eligible unassigned, unbound Asset. This may return `503` with a pending operation that must be reconciled/retried. |
+| Retire an Asset | `POST /assets/{asset_id}/retire` | Request retirement of an eligible unassigned Asset (`204 No Content`). If an active Fleet binding exists, Core revokes it locally, clears `agent_id`, and emits `fleet.agent.revoked` via NATS JetStream outbox. |
 | Load the topology | `GET /data-centers/default`, `GET /data-centers/{data_center_id}/sites`, `GET /sites/{site_id}`, `GET /sites/{site_id}/rooms`, `GET /rooms/{room_id}` | Read the seeded Data Center and its Site/Room hierarchy. Data Center create/update is not provided. Retired Rooms can be retrieved directly; normal Room lists exclude them. |
 | Create or rename locations | `POST /data-centers/{data_center_id}/sites`, `PATCH /sites/{site_id}`, `POST /sites/{site_id}/rooms`, `PATCH /rooms/{room_id}` | Create a Site or Room and edit allowed names/configuration. A Room's Site parent and a Site's Data Center parent cannot be changed after creation. |
 | Configure or retire a Room | `GET /rooms/{room_id}/map`, `PATCH /rooms/{room_id}`, `DELETE /rooms/{room_id}` | Read/render the grid; update Room dimensions, snap, name, or the complete walkway set; retire an eligible Room. Walkways reserve cells and cannot overlap Racks. |
@@ -43,7 +43,7 @@ Successful responses use the response schemas/envelopes defined by this OpenAPI 
 | Place/move/unmap an Asset | `POST /assets/{asset_id}/placement`, `PATCH /assets/{asset_id}/placement`, `DELETE /assets/{asset_id}/placement` | Place an unassigned Asset in a Rack U, move it, or unmap it while preserving history. Only one Asset may occupy a U, and an Asset has at most one active placement. |
 | Manage or resolve QR | `POST/DELETE /assets/{asset_id}/qr`, `POST/DELETE /racks/{rack_id}/qr`, `GET /qr/{value}` | Generate/replace or deactivate a mapping; resolve an active QR to its current target. Inactive historical values do not resolve. |
 | Export labels | `POST /labels/{format}` | Generate selected Rack/Node labels in the format specified by the contract (PDF or SVG). Use the response content type and body as a file; do not treat it as a JSON entity. |
-| Recover pending Node lifecycle work | `GET /node-lifecycle-operations`, `POST /node-lifecycle-operations/{operation_id}/retry` | List pending retirement/unassignment operations and retry one using its existing operation ID. These endpoints are for IT Admin lifecycle recovery. |
+| Purge an Asset / Site / Room / Rack | `DELETE /assets/{asset_id}/purge`, `DELETE /sites/{site_id}/purge`, `DELETE /rooms/{room_id}/purge`, `DELETE /racks/{rack_id}/purge` | Permanently delete eligible unplaced/empty records (`204 No Content`) while retaining historical audit/placement records. Purging an Asset also revokes any active Fleet binding or pending invitation via outbox. |
 
 Check each operation in OpenAPI for exact query names, body schemas, enum values, response envelope, and status codes. In particular, list pagination and filter parameters are operation-specific.
 
@@ -73,15 +73,13 @@ Room/Rack layout changes and Asset-to-Rack-U placement are distinct operations:
 
 After a successful place, move, unmap, or Rack move, refresh the relevant Asset/Rack/Room views from Core. If Core rejects a request with `409 Conflict`, show the returned domain error and refresh data involved in that operation; a prior UI availability check may have gone stale.
 
-## Retry and idempotency behavior
+## Error handling and idempotency
 
-`Idempotency-Key` is optional on the contract's Asset retirement and Asset unmap operations. When supplied, keep the same key for retries of the same logical command; do not generate a new key for a retry. The API also exposes pending Node lifecycle operation listing and retry by `operation_id`, which is especially important after an unresolved `503`.
-
-Treat `503` on a lifecycle operation as potentially unresolved rather than proof that nothing happened. Follow the response's operation information, inspect the pending-operation list if needed, and retry the same operation ID. Do not initiate a different lifecycle command for the same Node while its prior operation is pending.
+`retire`, `unretire`, `unmap` (`DELETE /placement`), and `purge` execute synchronously inside Core MongoDB transactions and return `204 No Content` on completion (or `409 Conflict` if preconditions fail, such as active placement or maintenance state). If an operation fails transiently with `503 Service Unavailable`, refresh the Asset state before retrying.
 
 ## CORS for browser clients
 
-If the frontend is served from a different origin, the browser's CORS preflight must permit the non-simple request headers used by the relevant operations. At minimum, the layout operations require `If-Match`; cross-Room Rack moves may also require `If-Match-Source`. The optional `Idempotency-Key` is used by supported Asset lifecycle operations.
+If the frontend is served from a different origin, the browser's CORS preflight must permit the non-simple request headers used by the relevant operations. At minimum, the layout operations require `If-Match`; cross-Room Rack moves may also require `If-Match-Source`.
 
 If the frontend needs to read response headers from JavaScript, the API/gateway must expose `ETag` and, for cross-Room Rack moves, `ETag-Source` through `Access-Control-Expose-Headers`. CORS permission only lets the browser send/read the headers; it does not replace server-side ETag validation.
 
@@ -95,7 +93,6 @@ If the frontend needs to read response headers from JavaScript, the API/gateway 
 - Handle `400`, `401`, `403`, `404`, `409`, `412`, `428`, and `503` as distinct conditions according to each operation's documented responses.
 - Refresh relevant records/maps after successful mutations and after stale/conflict responses.
 - Do not expose management controls without `asset:manage`; still handle authorization errors from the server.
-- For lifecycle `503` responses, preserve the operation ID and use the documented recovery API.
 
 ## Contract and implementation note
 
