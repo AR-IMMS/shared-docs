@@ -1,11 +1,11 @@
 # Business Flow 02 — Telemetry Agent Registration & Management
 
-> **V2 update:** business goals and Node eligibility remain; the original Core-backed wire/credential mechanics below are historical. The target is Core-authorized Fleet invitation, Agent→Fleet HTTPS exchange/recovery, NATS JetStream `fleet.enrollment.completed` event to Core, and transactional Core revocation with NATS JetStream `fleet.agent.revoked` (or synchronous `RevokeAgent` gRPC fallback). Targeted re-enrollment reuses Agent ID only on the same Node after revocation. [C01 and contract index](../contracts/fleet-management/README.md) supersede the old route and ownership descriptions.
+> **V2 update:** business goals and Node eligibility remain; the original Core-backed wire/credential mechanics below are historical. The target is Core-authorized Fleet invitation, Agent→Fleet HTTPS exchange/recovery, NATS JetStream `fleet.enrollment.completed` event to Core, and transactional Core revocation with NATS JetStream `fleet.agent.revoked` (or synchronous `RevokeAgent` gRPC fallback). Targeted re-enrollment reuses Agent ID only on the same Node after revocation. [C01 and contract index](../contracts/internal/fleet-events-and-grpc/README.md) supersede the old route and ownership descriptions.
 
 > **Document type:** Shared business-flow baseline<br>
 > **Status:** Revised business baseline · 2026-11-08 (source-code verification pending)<br>
 > **Ownership:** Cross-team business specification (`docs/shared`)<br>
-> **Related contract:** [Fleet contract index](../contracts/fleet-management/README.md); original Core enrollment OpenAPI is historical.
+> **Related contract:** [Fleet contract index](../contracts/internal/fleet-events-and-grpc/README.md); original Core enrollment OpenAPI is historical.
 
 ## 1. Objective and boundaries
 

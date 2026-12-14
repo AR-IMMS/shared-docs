@@ -1,7 +1,7 @@
 # Fleet Management verification matrix
 
 **Status:** Acceptance checklist; does not approve draft API fields.
-[C01–C04 are canonical](../../contracts/fleet-management/README.md).
+[C01–C04 are canonical](../../contracts/internal/fleet-events-and-grpc/README.md).
 
 ## Evidence baseline
 

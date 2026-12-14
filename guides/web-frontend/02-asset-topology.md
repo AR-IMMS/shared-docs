@@ -2,7 +2,7 @@
 
 This guide explains the Core Asset & Topology API for dashboard and other frontend developers. The OpenAPI contract is the wire-level reference for paths, payload schemas, permissions, and response codes:
 
-- [Asset & Topology OpenAPI contract](../../shared/contracts/openapi/asset-topology.openapi.yaml)
+- [Asset & Topology OpenAPI contract](../../contracts/public-api/asset-topology-v1.openapi.yaml)
 
 The contract describes the frontend API. Business rules below are cross-checked against the implemented Asset & Topology controllers and module specification. Do not infer an endpoint or field that is not in the contract.
 

@@ -7,6 +7,11 @@ info:
     deterministic Asset-Link & Episode correlation, Incident lifecycle) and
     Flow 05 (Read-Only AI SRE investigation ingestion + Human-in-the-Loop
     Maintenance Activity execution synced with Flow 04 TicketWorkflowLinksPort).
+
+    Implementation note: `/api/v1/monitoring/alerts*` and `/api/v1/incidents*`
+    (including `/api/v1/incidents/stream` SSE) are implemented in `core-backend`.
+    `/api/v1/maintenance-activities*` endpoints remain planned/not yet implemented
+    in `core-backend` controllers.
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 
 paths:
