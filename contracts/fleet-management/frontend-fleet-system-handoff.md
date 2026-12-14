@@ -60,11 +60,10 @@ Conceptual industry benchmarks (for domain workflow clarity only):
 - **Connectivity** (derived in `GetInventorySummary` from `identity_agents.last_seen_at`, `OnlineConnectivityWindow = 90s`):
   - `ONLINE`: `last_seen_at` observed `< 90s` ago for the active `enrollment_id`.
   - `OFFLINE`: `last_seen_at >= 90s` ago or absent (including on unlink/revocation).
-  - `unknown_connectivity_active_agents`: `0` in V2 summary aggregation.
 - **24h Summary Definitions (`GET /api/v1/fleet/agents/summary`):**
-  - `active_online_rate = online_active_agents / by_status.ACTIVE` (`0` when denominator is `0`).
-  - `stale_agents_24h`: `ACTIVE` agents with `last_seen_at < now - 24h` (or missing/zero observation time with `enrolled_at < now - 24h`).
-  - `recently_enrolled_24h`: Fleet-managed agents whose latest representative `enrolled_at >= now - 24h`.
+  - `connectivity.online_rate`: `ONLINE / ACTIVE` rounded to 4 decimal places (`0` when `ACTIVE == 0`).
+  - `connectivity.stale_24h`: subset of `OFFLINE` `ACTIVE` agents with `last_seen_at < now - 24h` (or missing/zero observation time with `enrolled_at < now - 24h`).
+  - `lifecycle.recently_enrolled_24h`: Fleet-managed agents whose latest representative `enrolled_at >= now - 24h`.
 
 #### B. Rollout Ownership Precedence & Config Assignment Convergence
 
@@ -168,17 +167,21 @@ stateDiagram-v2
    - Response (`200 OK`):
      ```json
      {
-       "generated_at": "2026-12-13T10:00:00.000Z",
-       "total_agents": 5,
-       "active_nodes": 5,
-       "online_active_agents": 4,
-       "offline_active_agents": 1,
-       "unknown_connectivity_active_agents": 0,
-       "active_online_rate": 0.8,
-       "stale_agents_24h": 0,
-       "recently_enrolled_24h": 5,
-       "by_status": { "ACTIVE": 5, "REVOKED": 0, "UNKNOWN": 0 },
-       "by_config_state": { "EFFECTIVE": 4, "IN_PROGRESS": 1, "FAILED": 0, "DRIFT_OR_CONFLICT": 0, "UNASSIGNED": 0 }
+       "generated_at": "2026-12-14T04:18:00.000Z",
+       "lifecycle": {
+         "total_agents": 120,
+         "active_nodes": 98,
+         "recently_enrolled_24h": 6,
+         "by_trust_status": { "ACTIVE": 100, "REVOKED": 20 }
+       },
+       "connectivity": {
+         "by_status": { "ONLINE": 92, "OFFLINE": 8 },
+         "online_rate": 0.92,
+         "stale_24h": 3
+       },
+       "configuration": {
+         "by_state": { "CONVERGED": 84, "PENDING": 7, "ERROR": 2, "UNASSIGNED": 7 }
+       }
      }
      ```
 2. **`GET /api/v1/fleet/agents`** (`fleet:read`)

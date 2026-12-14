@@ -91,13 +91,13 @@ Use `x-request-id` (lowercase gRPC metadata) for correlation. Default deadline: 
 ### `GetInventorySummary`
 
 - **Request:** `{}` (`GetInventorySummaryRequest`).
-- **Response:** `{ generated_at, total_agents, active_nodes, online_active_agents, offline_active_agents, unknown_connectivity_active_agents, stale_agents_24h, recently_enrolled_24h, TrustStatusCounts by_status, ConfigStateCounts by_config_state }`.
-- **Behavior:** Computed via a single MongoDB `$facet` aggregation rooted in `identity_agents`, deriving `ONLINE | OFFLINE` connectivity from `identity_agents.last_seen_at` (`< 90s` => `ONLINE`, otherwise `OFFLINE`; `unknown_connectivity_active_agents = 0`) and joining `fleet_assignments` for `by_config_state` (`effective`, `in_progress`, `failed`, `drift_or_conflict`, `unassigned`).
+- **Response:** `{ generated_at, lifecycle { total_agents, active_nodes, recently_enrolled_24h, by_trust_status { active, revoked } }, connectivity { by_status { online, offline }, online_rate, stale_24h }, configuration { by_state { converged, pending, error, unassigned } } }`.
+- **Behavior:** Computed via a single MongoDB `$facet` aggregation rooted in `identity_agents`. Fails closed (`FAILED_PRECONDITION`) if any agent has multiple `ACTIVE` enrollments or has no `ACTIVE`/`REVOKED` enrollment. Derives `ONLINE | OFFLINE` connectivity from `identity_agents.last_seen_at` (`< 90s` => `ONLINE`, otherwise `OFFLINE`), computes `online_rate = ONLINE / ACTIVE` rounded to 4 decimal places (`0` when `ACTIVE == 0`), and joins `fleet_assignments` for V2 `configuration.by_state` (`CONVERGED`, `PENDING`, `ERROR`, `UNASSIGNED`).
 - **Core Fail-Closed Invariants (`502 FLEET_INVALID_RESPONSE` if violated):**
-  - `by_status.active + by_status.revoked + by_status.unknown == total_agents`
-  - `online_active_agents + offline_active_agents + unknown_connectivity_active_agents == by_status.active`
-  - `effective + in_progress + failed + drift_or_conflict + unassigned == by_status.active`
-  - `active_nodes <= by_status.active`, `stale_agents_24h <= by_status.active`, `recently_enrolled_24h <= total_agents`.
+  - `lifecycle.by_trust_status.active + lifecycle.by_trust_status.revoked == lifecycle.total_agents`
+  - `connectivity.by_status.online + connectivity.by_status.offline == lifecycle.by_trust_status.active`
+  - `configuration.by_state.converged + configuration.by_state.pending + configuration.by_state.error + configuration.by_state.unassigned == lifecycle.by_trust_status.active`
+  - `lifecycle.active_nodes <= lifecycle.by_trust_status.active`, `connectivity.stale_24h <= connectivity.by_status.offline`, `lifecycle.recently_enrolled_24h <= lifecycle.total_agents`, and `connectivity.online_rate` matches `round_4dp(ONLINE / ACTIVE)`.
 
 ## 4. Additional Implemented Fleet gRPC Services
 

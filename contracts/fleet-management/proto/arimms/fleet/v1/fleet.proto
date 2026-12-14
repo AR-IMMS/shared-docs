@@ -166,26 +166,47 @@ message GetInventorySummaryRequest {}
 message TrustStatusCounts {
   uint64 active = 1;
   uint64 revoked = 2;
-  uint64 unknown = 3;
+  reserved 3;
+  reserved "unknown";
+}
+
+message ConnectivityStatusCounts {
+  uint64 online = 1;
+  uint64 offline = 2;
 }
 
 message ConfigStateCounts {
-  uint64 effective = 1;
-  uint64 in_progress = 2;
-  uint64 failed = 3;
-  uint64 drift_or_conflict = 4;
+  reserved 1, 2, 3, 4;
+  reserved "effective", "in_progress", "failed", "drift_or_conflict";
   uint64 unassigned = 5;
+  uint64 converged = 6;
+  uint64 pending = 7;
+  uint64 error = 8;
+}
+
+message LifecycleSummary {
+  uint64 total_agents = 1;
+  uint64 active_nodes = 2;
+  uint64 recently_enrolled_24h = 3;
+  TrustStatusCounts by_trust_status = 4;
+}
+
+message ConnectivitySummary {
+  ConnectivityStatusCounts by_status = 1;
+  // Ratio ONLINE / ACTIVE rounded to 4 decimal places (0.0 when ACTIVE == 0).
+  double online_rate = 2;
+  uint64 stale_24h = 3;
+}
+
+message ConfigurationSummary {
+  ConfigStateCounts by_state = 1;
 }
 
 message GetInventorySummaryResponse {
   google.protobuf.Timestamp generated_at = 1;
-  uint64 total_agents = 2;
-  uint64 active_nodes = 3;
-  uint64 online_active_agents = 4;
-  uint64 offline_active_agents = 5;
-  uint64 unknown_connectivity_active_agents = 6;
-  uint64 stale_agents_24h = 7;
-  uint64 recently_enrolled_24h = 8;
-  TrustStatusCounts by_status = 9;
-  ConfigStateCounts by_config_state = 10;
+  reserved 2, 3, 4, 5, 6, 7, 8, 9, 10;
+  reserved "total_agents", "active_nodes", "online_active_agents", "offline_active_agents", "unknown_connectivity_active_agents", "stale_agents_24h", "recently_enrolled_24h", "by_status", "by_config_state";
+  LifecycleSummary lifecycle = 11;
+  ConnectivitySummary connectivity = 12;
+  ConfigurationSummary configuration = 13;
 }

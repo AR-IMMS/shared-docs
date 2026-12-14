@@ -25,7 +25,7 @@
    - *Đồng bộ sau khi Agent enroll:* Fleet phát sự kiện `fleet.enrollment.completed` qua NATS JetStream (`FLEET_EVENTS`), Core tự động tạo `asset_association` và cập nhật `Asset.agent_id`.
 
 ### B. Danh sách, Summary & Chi tiết Agent Inventory (`GET /api/v1/fleet/agents*`)
-- Gọi `GET /api/v1/fleet/agents/summary` để lấy KPI tổng hợp (`total_agents`, `active_nodes`, `online_active_agents`, `offline_active_agents`, `active_online_rate`, `stale_agents_24h`, `recently_enrolled_24h`, `by_status`, `by_config_state`).
+- Gọi `GET /api/v1/fleet/agents/summary` để lấy KPI tổng hợp gồm 3 nhóm: `lifecycle` (`total_agents`, `active_nodes`, `recently_enrolled_24h`, `by_trust_status: { ACTIVE, REVOKED }`), `connectivity` (`by_status: { ONLINE, OFFLINE }`, `online_rate`, `stale_24h`) và `configuration` (`by_state: { CONVERGED, PENDING, ERROR, UNASSIGNED }`).
 - Gọi `GET /api/v1/fleet/agents?trust_status=ACTIVE&node_id=<uuid>&limit=20` để lọc danh sách Agent.
 - Gọi `GET /api/v1/fleet/agents/:agentId` để xem chi tiết Agent (`agent_id`, `trust_status`, `node`, `asset_association`).
 
