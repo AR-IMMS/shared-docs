@@ -1,7 +1,7 @@
 # Core–Fleet Communication Configuration — v1
 
 **Status:** Synced to implemented `core-backend` and `fleet-manager` setup. No deployment changes are made by this document.
-**Authority:** transport configuration, service identity and code generation workflow. Wire contracts are the [proto](proto/arimms/fleet/v1/fleet.proto), [gRPC behavior](grpc-contract-v1.md), and [NATS JetStream events](enrollment-event-v2.md).
+**Authority:** transport configuration, service identity and code generation workflow. Wire contracts are the [proto](../proto/arimms/fleet/v1/fleet.proto), [gRPC behavior](grpc-contract-v1.md), and [NATS JetStream events](enrollment-event-v2.md).
 
 ## 1. Existing transport boundaries
 

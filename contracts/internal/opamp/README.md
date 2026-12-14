@@ -1,6 +1,6 @@
 # Cross-component contracts — decisions to make, not invented APIs
 
-> Historical ownership draft below. Use [C04](../fleet-management/opamp-integration-v1.md) and [Fleet ownership](../../architecture/ownership.md) for G01.2; the central Fleet Manager, not Core, owns OpAMP identity and desired state.
+> Historical ownership draft below. Use [C04](../fleet-events-and-grpc/opamp-integration-v1.md) and [Fleet ownership](../../../architecture/ownership.md) for G01.2; the central Fleet Manager, not Core, owns OpAMP identity and desired state.
 
 **Status: proposal checklist.** Do not implement guessed DTOs, endpoints, message topics or auth headers from this document.
 

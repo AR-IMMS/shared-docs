@@ -1,6 +1,6 @@
 # AR-IMMS Fleet ownership map
 
-G01.2 target; see [canonical contract index](../contracts/fleet-management/README.md).
+G01.2 target; see [canonical contract index](../contracts/internal/fleet-events-and-grpc/README.md).
 
 ```mermaid
 flowchart LR

@@ -2,7 +2,7 @@
 
 **Status:** Synced to implemented `core-backend` and `fleet-manager` behavior.  
 **Scope:** Identity, Invitations, Revocation, Inventory Summary, Runtime Compatibility, Configuration, Rollout, and Day-2 Operations.  
-**Companion:** [`proto/arimms/fleet/v1/fleet.proto`](proto/arimms/fleet/v1/fleet.proto) (`arimms.fleet.v1.FleetService`) plus `fleet-manager/proto/` (`AgentRuntimeService`, `ConfigurationService`, `RolloutService`, `OperationsService`).
+**Companion:** [`../proto/arimms/fleet/v1/fleet.proto`](../proto/arimms/fleet/v1/fleet.proto) (`arimms.fleet.v1.FleetService`) plus `fleet-manager/proto/` (`AgentRuntimeService`, `ConfigurationService`, `RolloutService`, `OperationsService`).
 
 ## 1. Authority and boundaries
 

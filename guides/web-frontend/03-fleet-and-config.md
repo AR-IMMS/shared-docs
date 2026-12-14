@@ -2,11 +2,10 @@
 
 **Status:** Synced to implemented `core-backend` and `fleet-manager` codebases (V2 NATS JetStream + mTLS gRPC architecture).  
 **Companion Contracts:**
-- [fleet-identity-inventory-v1.openapi.yaml](../openapi/fleet-identity-inventory-v1.openapi.yaml)
-- [fleet-configuration-v1.openapi.yaml](../openapi/fleet-configuration-v1.openapi.yaml)
-- [asset-topology.openapi.yaml](../openapi/asset-topology.openapi.yaml)
-- [grpc-contract-v1.md](grpc-contract-v1.md)
-- [enrollment-event-v2.md](enrollment-event-v2.md)
+- [fleet-management-v1.openapi.yaml](../../contracts/public-api/fleet-management-v1.openapi.yaml)
+- [asset-topology-v1.openapi.yaml](../../contracts/public-api/asset-topology-v1.openapi.yaml)
+- [grpc-contract-v1.md](../../contracts/internal/fleet-events-and-grpc/grpc-contract-v1.md)
+- [enrollment-event-v2.md](../../contracts/internal/fleet-events-and-grpc/enrollment-event-v2.md)
 
 > **Scope Note:** This document defines system architecture, domain models, state machines, permission rules, and exact HTTP API contracts as implemented in backend services. UI layout structure and component design remain owned by the Frontend team.
 

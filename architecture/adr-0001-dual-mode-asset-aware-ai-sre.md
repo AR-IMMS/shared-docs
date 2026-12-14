@@ -128,9 +128,9 @@ stateDiagram-v2
 - **No-Data Integrity (`F3-BR-01`):** Any telemetry tool reporting `staleness_s > 90` or empty series must return `coverage.status = stale | missing_data`. Availability alerts group onto the target `asset_ref` but carry `signal_class = availability` and cannot be selected as the hardware/software root cause on their own.
 - **Memory Budget (~6 GB local host):** `live-scorer` (~200 MB) and `sre-agent` (~300 MB) run lightweight Python loops reusing `arimms_dp`; Core hosts the Asset Graph read-model and deterministic correlator in existing Node/MongoDB containers; LLM inference runs via external API so no GPU/local-LLM RAM footprint is added.
 - **Backend-First Contract References:**
-  - [asset-graph-v1.openapi.yaml](../contracts/openapi/asset-graph-v1.openapi.yaml)
-  - [monitoring-incident-maintenance-v1.openapi.yaml](../contracts/openapi/monitoring-incident-maintenance-v1.openapi.yaml)
-  - [readonly-toolset-v1.schema.json](../contracts/ai-sre/readonly-toolset-v1.schema.json)
+  - [asset-graph-v1.openapi.yaml](../contracts/public-api/asset-graph-v1.openapi.yaml)
+  - [monitoring-incident-maintenance-v1.openapi.yaml](../contracts/public-api/monitoring-incident-v1.openapi.yaml)
+  - [readonly-toolset-v1.schema.json](../contracts/internal/ai-sre/readonly-toolset-v1.schema.json)
 
 ---
 

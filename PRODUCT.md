@@ -192,8 +192,8 @@ Use the following **existing paths** as entry points; do not treat future docume
 | Flow 01 — Asset Management        | [`business/01-infrastructure-asset-management.md`](business/01-infrastructure-asset-management.md)   |
 | Flow 02 — Agent Registration      | [`business/02-agent-registration-management.md`](business/02-agent-registration-management.md)         |
 | Fleet Management architecture       | [`architecture/fleet-management/overview.md`](architecture/fleet-management/overview.md)               |
-| Fleet Identity & Inventory API    | [`contracts/openapi/fleet-identity-inventory-v1.openapi.yaml`](contracts/openapi/fleet-identity-inventory-v1.openapi.yaml) |
-| Fleet enrollment and integration | [`contracts/fleet-management/README.md`](contracts/fleet-management/README.md) |
+| Fleet Identity & Inventory API    | [`contracts/public-api/fleet-management-v1.openapi.yaml`](contracts/public-api/fleet-management-v1.openapi.yaml) |
+| Fleet enrollment and integration | [`contracts/internal/fleet-events-and-grpc/README.md`](contracts/internal/fleet-events-and-grpc/README.md) |
 | Engineering policy                | [`engineering/AI_CODING_POLICY.md`](engineering/AI_CODING_POLICY.md)                                 |
 
 **Documentation gaps:** dedicated business-flow documents for Monitoring & Anomaly Detection (03), Ticket Management (04), and Incident-driven Maintenance with AI/AR Support (05) are planned but not present in the supplied shared-docs tree. Future system-level architecture and configuration/reporting contracts likewise require review before being linked here.

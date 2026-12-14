@@ -1794,14 +1794,6 @@ components:
         - type: object
           properties:
             data: { $ref: '#/components/schemas/AssetReference' }
-    AssetModelListResponse:
-      allOf:
-        - $ref: '#/components/schemas/ListResponse'
-        - type: object
-          properties:
-            data:
-              type: array
-              items: { $ref: '#/components/schemas/AssetModel' }
     AssetPlacementResponse:
       allOf:
         - $ref: '#/components/schemas/SingleResponse'

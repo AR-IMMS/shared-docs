@@ -3,7 +3,7 @@
 **Status:** B+ architecture ACCEPTED; wire details retain the status in the canonical contracts.
 **Audience:** Fleet, Core and Agent developers. **Target:** v0.1.4a-next.
 This is a navigation and ownership summary, not another contract.
-[Canonical contract index](../../contracts/fleet-management/README.md).
+[Canonical contract index](../../contracts/internal/fleet-events-and-grpc/README.md).
 
 ## Accepted B+ decisions
 
@@ -60,14 +60,14 @@ Duplicate host fingerprints never automatically merge installations. Copied
 installation state/credentials require explicit collision handling. Core owns
 confirmed business topology; Agent/Fleet evidence cannot silently establish it.
 Supervisor instance_uid is a protocol identity bound to an authenticated
-Agent through its scoped credential, not a credential itself. The first UID is pinned; no automatic remap. [C01](../../contracts/fleet-management/enrollment-identity-v1.md) governs Agent, Enrollment and Credential separation. Technical binding uses Enrollment ID; Core business binding is separate.
+Agent through its scoped credential, not a credential itself. The first UID is pinned; no automatic remap. [C01](../../contracts/internal/fleet-events-and-grpc/enrollment-identity-v1.md) governs Agent, Enrollment and Credential separation. Technical binding uses Enrollment ID; Core business binding is separate.
 
-See [C01](../../contracts/fleet-management/enrollment-identity-v1.md) and
-[C03](../../contracts/fleet-management/inventory-health-v1.md) for canonical rules.
+See [C01](../../contracts/internal/fleet-events-and-grpc/enrollment-identity-v1.md) and
+[C03](../../contracts/internal/fleet-events-and-grpc/inventory-health-v1.md) for canonical rules.
 
 ## Cutover and runtime status
 
-Use the [communication contract](../../contracts/fleet-management/communication-config-v1.md) and [contract index](../../contracts/fleet-management/README.md). Core–Fleet synchronous APIs use mTLS gRPC (`:18083`), async enrollment/revocation events use NATS JetStream (`FLEET_EVENTS`), and bulk rollout fan-out uses NATS JetStream (`FLEET_COMMANDS`).
+Use the [communication contract](../../contracts/internal/fleet-events-and-grpc/communication-config-v1.md) and [contract index](../../contracts/internal/fleet-events-and-grpc/README.md). Core–Fleet synchronous APIs use mTLS gRPC (`:18083`), async enrollment/revocation events use NATS JetStream (`FLEET_EVENTS`), and bulk rollout fan-out uses NATS JetStream (`FLEET_COMMANDS`).
 
 Agent-managed Windows Exporter, Libre Hardware Monitor and Node Exporter, CLI compatibility, SQLite history, protected secrets and Operations safety remain required. Dependency teardown must respect live/fallback configuration references.
 
