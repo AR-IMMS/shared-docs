@@ -30,7 +30,3 @@ Core owns IAM, Node eligibility, business binding, Asset Topology, and transacti
 - Ordinary invitation authorizes an unregistered Agent ID only; targeted invitation authorizes the exact inactive registered Agent whose latest revoked enrollment was on the same Node. Agent uses the same HTTP exchange/recovery for either type.
 - Correlate operations using stable IDs; never log invitation secrets, recovery proof, credentials, or full secret-bearing config. Do not treat actor attribution as TLS authentication.
 - Future desired state, published state, observed state, readiness, and delivered OTLP are separate evidence axes.
-
-## Historical material
-
-[Agent registration proposal](agent-registration-v1-proposal.md), its [OpenAPI](../openapi/agent-registration-v1-proposal.openapi.yaml), and the [old Core enrollment OpenAPI](../openapi/agent-enrollment.openapi.yaml) are retained for historical/source compatibility evidence only, not V2 implementation authority. The Core public Fleet API is maintained in Core `api/v1/agent-enrollment.yaml`.

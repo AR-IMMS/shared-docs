@@ -190,9 +190,9 @@ Use the following **existing paths** as entry points; do not treat future docume
 | --------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | Product terminology               | [`GLOSSARY.md`](GLOSSARY.md)                                                                         |
 | Flow 01 — Asset Management        | [`business/01-infrastructure-asset-management.md`](business/01-infrastructure-asset-management.md)   |
-| Flow 02 — Agent Registration      | [`business/flow-02-agent-registration-business.md`](business/flow-02-agent-registration-business.md) |
-| Telemetry Agent overview          | [`architecture/telemetry-agent-overview.md`](architecture/telemetry-agent-overview.md)               |
-| Agent enrollment API              | [`contracts/openapi/agent-enrollment.openapi.yaml`](contracts/openapi/agent-enrollment.openapi.yaml) |
+| Flow 02 — Agent Registration      | [`business/02-agent-registration-management.md`](business/02-agent-registration-management.md)         |
+| Fleet Management architecture       | [`architecture/fleet-management/overview.md`](architecture/fleet-management/overview.md)               |
+| Fleet Identity & Inventory API    | [`contracts/openapi/fleet-identity-inventory-v1.openapi.yaml`](contracts/openapi/fleet-identity-inventory-v1.openapi.yaml) |
 | Fleet enrollment and integration | [`contracts/fleet-management/README.md`](contracts/fleet-management/README.md) |
 | Engineering policy                | [`engineering/AI_CODING_POLICY.md`](engineering/AI_CODING_POLICY.md)                                 |
 

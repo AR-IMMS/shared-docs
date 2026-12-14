@@ -9,9 +9,9 @@ owning codebase.
 ## Product and architecture
 
 - [AR-IMMS Product](PRODUCT.md) — product purpose, users, scope, and capabilities.
-- [Telemetry Agent Architecture Overview](architecture/telemetry-agent-overview.md)
-  — Agent/Collector boundaries, data flow, current implementation status, and
-  Core integration limits.
+- [Fleet Management Architecture Overview](architecture/fleet-management/overview.md)
+  — Core, Fleet, and Agent ownership boundaries, gRPC/NATS/OpAMP architecture,
+  and integration contracts.
 
 ## Business workflows
 
