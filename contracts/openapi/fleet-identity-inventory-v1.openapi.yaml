@@ -1,0 +1,772 @@
+openapi: 3.1.0
+info:
+  title: AR-IMMS Fleet Identity & Inventory API
+  version: 1.0.0
+  description: |
+    Public REST API exposed by `core-backend` (NestJS) for the Frontend UI and
+    public Agent bootstrap endpoints:
+    - Fleet Bootstrap (public CA certificates and one-liner install scripts)
+    - Enrollment Invitations (`POST /api/v1/fleet/invitations`, `DELETE /api/v1/fleet/invitations/{invitationId}`)
+    - Agent Inventory & Summary (`GET /api/v1/fleet/agents`, `GET /api/v1/fleet/agents/summary`, `GET /api/v1/fleet/agents/{agentId}`)
+    - Asset Associations (`GET /api/v1/fleet/asset-associations*`, `POST .../unlink`)
+    - Runtime & Compatibility (`GET /runtime`, `POST /compatibility-check`)
+    - Collector Restart Operations (`GET /api/v1/fleet/operations/{operationId}`)
+
+    Enrollment synchronizes asynchronously via NATS JetStream (`FLEET_EVENTS`), and
+    unlink/cancel execute transactionally. Authenticated endpoints enforce
+    fine-grained permissions (`fleet:read`, `fleet:rollout:execute`, `fleet:ops:execute`).
+    Successful JSON responses are wrapped in Core's standard envelope
+    (`{ data, meta: { request_id }, pagination? }`). Errors follow RFC 9457 (`application/problem+json`).
+servers:
+  - url: https://core.example.com
+    description: Example Core deployment; use the configured trusted origin
+
+tags:
+  - name: Fleet Bootstrap
+  - name: Enrollment Invitations
+  - name: Agent Inventory
+  - name: Runtime & Compatibility
+  - name: Asset Associations
+  - name: Operations
+
+security:
+  - HumanAccessToken: []
+
+paths:
+  /api/v1/fleet/bootstrap/ca/fleet.crt:
+    get:
+      tags: [Fleet Bootstrap]
+      operationId: getFleetCaCertificate
+      summary: Download public Fleet Root CA certificate (PEM)
+      security: []
+      responses:
+        '200':
+          description: Public X.509 Fleet Root CA certificate.
+          headers:
+            Cache-Control:
+              schema: { type: string }
+          content:
+            application/x-pem-file:
+              schema: { type: string }
+        '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/fleet/bootstrap/ca/ingress.crt:
+    get:
+      tags: [Fleet Bootstrap]
+      operationId: getIngressCaCertificate
+      summary: Download public OTLP Ingress Root CA certificate (PEM)
+      security: []
+      responses:
+        '200':
+          description: Public X.509 OTLP Ingress Root CA certificate.
+          headers:
+            Cache-Control:
+              schema: { type: string }
+          content:
+            application/x-pem-file:
+              schema: { type: string }
+        '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/fleet/bootstrap/install.ps1:
+    get:
+      tags: [Fleet Bootstrap]
+      operationId: getWindowsBootstrapInstaller
+      summary: Render Windows PowerShell one-liner bootstrap installer
+      security: []
+      responses:
+        '200':
+          description: PowerShell installation & enrollment script.
+          headers:
+            Cache-Control:
+              schema: { type: string }
+          content:
+            text/plain:
+              schema: { type: string }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/fleet/bootstrap/install.sh:
+    get:
+      tags: [Fleet Bootstrap]
+      operationId: getLinuxBootstrapInstaller
+      summary: Render Linux Bash one-liner bootstrap installer
+      security: []
+      responses:
+        '200':
+          description: Bash installation & enrollment script.
+          headers:
+            Cache-Control:
+              schema: { type: string }
+          content:
+            text/x-shellscript:
+              schema: { type: string }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/fleet/invitations:
+    post:
+      tags: [Enrollment Invitations]
+      operationId: requestFleetInvitation
+      summary: Create or replay an enrollment invitation
+      description: |
+        Generates a single-use enrollment invitation token for `agentctl enroll`.
+        - Ordinary invitation (`target_agent_id` omitted): authorizes an unregistered Agent on `node_id`.
+        - Targeted invitation (`target_agent_id` set): authorizes re-enrollment of an inactive/revoked Agent on the same `node_id`.
+      x-required-permissions: [fleet:rollout:execute]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 16
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]+$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [node_id]
+              properties:
+                node_id:
+                  type: string
+                  format: uuid
+                target_agent_id:
+                  type: string
+                  pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                  description: >-
+                    Optional canonical lowercase UUID of an existing revoked Agent on the same Node
+                    for targeted re-enrollment.
+      responses:
+        '201':
+          description: Successful operation
+          headers:
+            Cache-Control:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [invitation_id, node_id, status]
+                    properties:
+                      invitation_id: { type: string }
+                      node_id: { type: string, format: uuid }
+                      status:
+                        type: string
+                        enum: [PENDING, REDEEMED, CANCELLED, EXPIRED, UNKNOWN]
+                      expires_at: { type: string, format: date-time }
+                      invitation_token:
+                        type: string
+                        description: Present only while the invitation is pending and unexpired.
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/fleet/invitations/{invitationId}:
+    delete:
+      tags: [Enrollment Invitations]
+      operationId: cancelFleetInvitation
+      summary: Cancel a pending Fleet enrollment invitation
+      x-required-permissions: [fleet:rollout:execute]
+      parameters:
+        - name: invitationId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]+$
+      responses:
+        '204':
+          description: Invitation cancelled; no response body.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/fleet/agents:
+    get:
+      tags: [Agent Inventory]
+      operationId: listFleetAgents
+      summary: List Fleet Agents
+      x-required-permissions: [fleet:read]
+      parameters:
+        - $ref: '#/components/parameters/NodeIdQuery'
+        - name: cursor
+          in: query
+          schema: { $ref: '#/components/schemas/CanonicalUuid' }
+        - $ref: '#/components/parameters/EnrollmentLimitQuery'
+        - name: trust_status
+          in: query
+          schema:
+            type: string
+            enum: [ACTIVE, REVOKED]
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta, pagination]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/FleetAgentView' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+                  pagination: { $ref: '#/components/schemas/CursorPagination' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/fleet/agents/summary:
+    get:
+      tags: [Agent Inventory]
+      operationId: getFleetInventorySummary
+      summary: Get Fleet-managed Agent inventory summary
+      description: >-
+        Returns an on-demand summary of Fleet-managed Agents (excluding legacy bindings),
+        including trust status, connectivity (`ONLINE | OFFLINE` derived from persisted
+        `identity_agents.last_seen_at` within 90s), 24h staleness, recent enrollment,
+        and rollout config state counts.
+      x-required-permissions: [fleet:read]
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/FleetInventorySummaryView' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/fleet/agents/{agentId}:
+    get:
+      tags: [Agent Inventory]
+      operationId: getFleetAgent
+      summary: Get Fleet Agent with Core asset context
+      x-required-permissions: [fleet:read]
+      parameters:
+        - $ref: '#/components/parameters/AgentIdPath'
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/FleetAgentView' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/fleet/agents/{agentId}/runtime:
+    get:
+      tags: [Runtime & Compatibility]
+      operationId: getFleetAgentRuntime
+      summary: Read live Agent capabilities and AvailableComponents
+      x-required-permissions: [fleet:read]
+      parameters:
+        - $ref: '#/components/parameters/AgentIdPath'
+      responses:
+        '200':
+          description: Live Agent runtime capabilities and available components.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required:
+                      - agent_id
+                      - live
+                      - host_tags
+                      - advertised_capabilities
+                      - available_components
+                    properties:
+                      agent_id: { type: string }
+                      live: { type: boolean }
+                      os: { type: string }
+                      env: { type: string }
+                      service_name: { type: string }
+                      service_version: { type: string }
+                      host_tags:
+                        type: object
+                        additionalProperties: { type: string }
+                      advertised_capabilities:
+                        type: array
+                        items: { type: string }
+                      available_components:
+                        type: object
+                        required: [complete, items]
+                        properties:
+                          hash: { type: string }
+                          complete: { type: boolean }
+                          items:
+                            type: array
+                            items: { $ref: '#/components/schemas/ComponentRef' }
+                          reported_at: { type: string, format: date-time }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/fleet/agents/{agentId}/compatibility-check:
+    post:
+      tags: [Runtime & Compatibility]
+      operationId: checkFleetAgentCompatibility
+      summary: Check live Agent compatibility against a Revision or components
+      x-required-permissions: [fleet:read]
+      parameters:
+        - $ref: '#/components/parameters/AgentIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                revision_id: { $ref: '#/components/schemas/CanonicalUuid' }
+                required_components:
+                  type: array
+                  maxItems: 256
+                  items: { $ref: '#/components/schemas/ComponentRefInput' }
+      responses:
+        '200':
+          description: Agent compatibility check result.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [compatible, reason, missing]
+                    properties:
+                      compatible: { type: boolean }
+                      reason: { type: string }
+                      missing:
+                        type: array
+                        items: { $ref: '#/components/schemas/ComponentRef' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/fleet/asset-associations:
+    get:
+      tags: [Asset Associations]
+      operationId: listFleetAssetAssociations
+      summary: List Asset Associations including revoked history
+      x-required-permissions: [fleet:read]
+      parameters:
+        - $ref: '#/components/parameters/NodeIdQuery'
+        - name: cursor
+          in: query
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]+$
+        - $ref: '#/components/parameters/EnrollmentLimitQuery'
+        - name: association_status
+          in: query
+          schema:
+            type: string
+            enum: [ACTIVE, REVOKED]
+        - name: agent_id
+          in: query
+          schema: { $ref: '#/components/schemas/CanonicalUuid' }
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta, pagination]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/AssetAssociation' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+                  pagination: { $ref: '#/components/schemas/CursorPagination' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/fleet/asset-associations/{associationId}:
+    get:
+      tags: [Asset Associations]
+      operationId: getFleetAssetAssociation
+      summary: Get Asset Association
+      x-required-permissions: [fleet:read]
+      parameters:
+        - $ref: '#/components/parameters/AssociationIdPath'
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/AssetAssociation' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/fleet/asset-associations/{associationId}/unlink:
+    post:
+      tags: [Asset Associations]
+      operationId: requestFleetUnlink
+      summary: Revoke an active Agent asset association
+      description: >-
+        Revokes the active association locally in a MongoDB transaction, clears
+        Asset.agent_id, and appends a FleetAgentRevoked outbox event delivered
+        asynchronously to Fleet via NATS JetStream (`fleet.agent.revoked`).
+      x-required-permissions: [fleet:ops:execute]
+      parameters:
+        - $ref: '#/components/parameters/AssociationIdPath'
+      responses:
+        '204':
+          description: Agent unlinked; no response body.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/fleet/operations/{operationId}:
+    get:
+      tags: [Operations]
+      operationId: getFleetOperation
+      summary: Read a collector restart operation status
+      x-required-permissions: [fleet:read]
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^(?:[a-f0-9]{64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required:
+                      - operation_id
+                      - type
+                      - agent_id
+                      - target
+                      - status
+                      - previous_start_time
+                      - new_start_time
+                      - requested_at
+                      - completed_at
+                      - error
+                    properties:
+                      operation_id: { type: string }
+                      type: { type: string, const: COLLECTOR_RESTART }
+                      agent_id: { type: string }
+                      target:
+                        type: object
+                        required: [type, id]
+                        properties:
+                          type: { type: string, const: AGENT }
+                          id: { type: string }
+                      status: { type: string }
+                      previous_start_time: { type: string }
+                      new_start_time: { type: string }
+                      requested_at: { type: string, format: date-time }
+                      completed_at: { type: [string, 'null'], format: date-time }
+                      error:
+                        oneOf:
+                          - type: object
+                            required: [message]
+                            properties:
+                              message: { type: string }
+                          - type: 'null'
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+components:
+  securitySchemes:
+    HumanAccessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Human IAM authentication; actual browser-cookie transport may also be supported by Core.
+
+  parameters:
+    AgentIdPath:
+      name: agentId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/CanonicalUuid' }
+    AssociationIdPath:
+      name: associationId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: ^fleet:[A-Za-z0-9._:-]+$
+    NodeIdQuery:
+      name: node_id
+      in: query
+      schema: { type: string, format: uuid }
+    EnrollmentLimitQuery:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+
+  responses:
+    Problem:
+      description: Failure described by the response status and application code
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://docs.ar-imms.dev/problems/fleet-unavailable
+            title: Fleet unavailable
+            status: 503
+            code: FLEET_UNAVAILABLE
+            detail: Fleet could not complete the requested operation.
+            request_id: req_01JEXAMPLE
+
+  schemas:
+    CanonicalUuid:
+      type: string
+      pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+
+    Meta:
+      type: object
+      required: [request_id]
+      properties:
+        request_id: { type: string }
+
+    CursorPagination:
+      type: object
+      required: [type, next_cursor]
+      properties:
+        type: { type: string, const: cursor }
+        next_cursor: { type: [string, 'null'] }
+
+    ComponentRef:
+      type: object
+      required: [kind, type]
+      properties:
+        kind: { type: string }
+        type: { type: string }
+
+    ComponentRefInput:
+      type: object
+      additionalProperties: false
+      required: [kind, type]
+      properties:
+        kind:
+          type: string
+          enum: [receiver, processor, exporter, extension, connector]
+        type: { type: string, minLength: 1, maxLength: 128 }
+
+    FleetInventorySummaryView:
+      type: object
+      additionalProperties: false
+      required:
+        - generated_at
+        - lifecycle
+        - connectivity
+        - configuration
+      properties:
+        generated_at: { type: string, format: date-time }
+        lifecycle:
+          type: object
+          additionalProperties: false
+          required:
+            - total_agents
+            - active_nodes
+            - recently_enrolled_24h
+            - by_trust_status
+          properties:
+            total_agents: { type: integer, minimum: 0 }
+            active_nodes: { type: integer, minimum: 0 }
+            recently_enrolled_24h: { type: integer, minimum: 0 }
+            by_trust_status:
+              type: object
+              additionalProperties: false
+              required: [ACTIVE, REVOKED]
+              properties:
+                ACTIVE: { type: integer, minimum: 0 }
+                REVOKED: { type: integer, minimum: 0 }
+        connectivity:
+          type: object
+          additionalProperties: false
+          required:
+            - by_status
+            - online_rate
+            - stale_24h
+          properties:
+            by_status:
+              type: object
+              additionalProperties: false
+              required: [ONLINE, OFFLINE]
+              properties:
+                ONLINE: { type: integer, minimum: 0 }
+                OFFLINE: { type: integer, minimum: 0 }
+            online_rate:
+              type: number
+              minimum: 0
+              maximum: 1
+              description: Ratio ONLINE / ACTIVE rounded to 4 decimal places (0 when ACTIVE == 0).
+            stale_24h: { type: integer, minimum: 0 }
+        configuration:
+          type: object
+          additionalProperties: false
+          required:
+            - by_state
+          properties:
+            by_state:
+              type: object
+              additionalProperties: false
+              required: [CONVERGED, PENDING, ERROR, UNASSIGNED]
+              properties:
+                CONVERGED: { type: integer, minimum: 0 }
+                PENDING: { type: integer, minimum: 0 }
+                ERROR: { type: integer, minimum: 0 }
+                UNASSIGNED: { type: integer, minimum: 0 }
+
+    FleetAgentView:
+      type: object
+      required: [node, agent_id, trust_status, asset_association]
+      properties:
+        node:
+          oneOf:
+            - type: object
+              required: [id, name]
+              properties:
+                id: { type: string }
+                name: { type: [string, 'null'] }
+            - type: 'null'
+        agent_id: { type: string }
+        trust_status:
+          type: string
+          enum: [ACTIVE, REVOKED, UNKNOWN]
+        asset_association:
+          oneOf:
+            - type: object
+              required: [asset_association_id, association_status]
+              properties:
+                asset_association_id: { type: string }
+                association_status:
+                  type: string
+                  enum: [ACTIVE, REVOKED]
+            - type: 'null'
+
+    AssetAssociation:
+      type: object
+      required:
+        - asset_association_id
+        - invitation_id
+        - agent_id
+        - node_id
+        - association_status
+        - created_at
+        - revoked_at
+      properties:
+        asset_association_id: { type: string }
+        invitation_id: { type: string }
+        agent_id: { type: string }
+        node_id: { type: string }
+        association_status:
+          type: string
+          enum: [ACTIVE, REVOKED]
+        created_at: { type: string, format: date-time }
+        revoked_at: { type: [string, 'null'], format: date-time }
+        revocation_operation_id:
+          type: [string, 'null']
+          deprecated: true
+          description: Legacy pre-V2 revocation operation reference; null for V2 outbox-driven unlinks.
+
+    ProblemDetails:
+      type: object
+      description: Core Problem Details (RFC 9457) with a stable application error code.
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        code: { type: string }
+        request_id: { type: string }

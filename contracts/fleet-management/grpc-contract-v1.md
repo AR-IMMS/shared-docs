@@ -1,16 +1,16 @@
 # Fleet gRPC Behavioral Contract — v1
 
-**Status:** proposed for joint Core/Fleet review; not frozen.  
-**Scope:** G01.2 — Enrollment & Cross-system Contract Alignment.  
-**Companion:** `proto/arimms/fleet/v1/fleet.proto` (`arimms.fleet.v1.FleetService`).
+**Status:** Synced to implemented `core-backend` and `fleet-manager` behavior.  
+**Scope:** Identity, Invitations, Revocation, Inventory Summary, Runtime Compatibility, Configuration, Rollout, and Day-2 Operations.  
+**Companion:** [`proto/arimms/fleet/v1/fleet.proto`](proto/arimms/fleet/v1/fleet.proto) (`arimms.fleet.v1.FleetService`) plus `fleet-manager/proto/` (`AgentRuntimeService`, `ConfigurationService`, `RolloutService`, `OperationsService`).
 
 ## 1. Authority and boundaries
 
-- `fleet.proto` is authoritative for RPC signatures, field numbers, types, presence and enum values. This document is authoritative for gRPC behavior; comments must agree. Do not maintain another handwritten wire schema in either repository.
+- `fleet.proto` (and the domain protos under `fleet-manager/proto/`) are authoritative for RPC signatures, field numbers, types, presence, and enum values. This document is authoritative for gRPC behavior; comments must agree.
 - Core and Fleet pin the same shared-docs commit and generate bindings from it. Domain models and application ports remain local; generated types stay at transport boundaries.
-- Core owns human IAM, Node eligibility, business binding and workflow policy. Fleet owns Agent identity, enrollment generations, credentials, gate ownership and technical effects. A successful Fleet command does not imply Core business finalization.
-- Use the eight unary RPCs in the companion proto. Existing agent enrollment/recovery HTTPS, OpAMP, OTLP and OTLP introspection contracts remain unchanged. Native Restate remains the durable unlink transport.
-- Reuse existing Fleet CA, Client CA and Ingress CA. Core verifies Fleet server chain and DNS SAN; Fleet verifies client chain and configured Core service identity (existing CN policy). The Ingress client certificate is not authorized for FleetService. Private listener; no public proxy or new CA.
+- Core owns human IAM, Node eligibility, business binding, and business audit. Fleet owns Agent identity, enrollment generations, credentials, desired config, rollout, and technical effects.
+- `arimms.fleet.v1.FleetService` exposes **7 unary RPCs** over private mTLS (`:18083`), alongside the 4 domain gRPC services documented in Section 4. Agent enrollment/recovery HTTPS, OpAMP WSS, and OTLP introspection contracts remain unchanged (`fleet-agent-http-v1.openapi.yaml`). Asynchronous enrollment completion and agent revocation use **NATS JetStream** (`FLEET_EVENTS`), and bulk deployment fan-out uses **NATS JetStream** (`FLEET_COMMANDS`).
+- Reuse existing Fleet CA, Client CA, and Ingress CA. Core verifies Fleet server chain and DNS SAN; Fleet verifies client chain and configured Core service identity (`FLEET_ENROLLMENT_CORE_CLIENT_CN`). The Ingress client certificate is not authorized for gRPC. Private listener; no public proxy or new CA.
 
 ## 2. Common invariants
 
@@ -19,130 +19,143 @@
 | `agent_id` | Stable registered Agent identity; canonical lowercase hyphenated UUID, no normalization. |
 | `enrollment_id` | Fleet-generated UUIDv4 for one enrollment generation; immutable. |
 | `node_id` | Core-owned external reference; Fleet does not resolve business eligibility. |
-| `operation_id` | Stable Core operation reference, reused on every retry. Not an enrollment or credential ID. |
 | `invitation_id` | Opaque Fleet-generated identifier. Not a token. |
 | `credential_id` | Authentication credential identity only; never a Core/Fleet binding fence. |
 
-At most one active enrollment per Agent and per associated Node. Revocation keeps Agent and enrollment history. New authorized re-enrollment produces a new enrollment ID and scoped credentials; Agent ID remains unchanged. Trust status describes enrollment state, not connectivity, health or token expiry.
+At most one active enrollment per Agent and per associated Node. Revocation keeps Agent and enrollment history. New authorized re-enrollment produces a new enrollment ID and scoped credentials; Agent ID remains unchanged. Trust status describes enrollment state, not connectivity, health, or token expiry.
 
 ### Validation and presence
 
-- Reject missing required logical values, empty strings, surrounding whitespace and invalid enum values (including `UNSPECIFIED`). Optional values must not be supplied empty or with invalid values. Do not silently trim/normalize IDs.
-- Operation, Node and invitation IDs: nonempty, at most 128 ASCII characters matching `[A-Za-z0-9._:-]+` (proposed common boundary to match Core's existing strict event parser). Actor ID: 1–128 characters, no surrounding whitespace. Idempotency key: 16–128 characters, no surrounding whitespace. Do not use actor ID as authentication. Core public invitation Node IDs must remain UUIDs accepted by the Agent response validator; generic internal reference syntax does not authorize non-UUID Nodes in this flow.
-- Agent ID and list cursor: canonical lowercase UUID syntax as implemented in G01.1; current Fleet parser does not check UUID version bits. Enrollment ID must be generated as UUIDv4. Do not tighten Agent UUID version acceptance independently of the shared enrollment contract.
-- `gate_version` must be a positive integer representable exactly in JavaScript (maximum 9007199254740991). Generated TS mapping must reject overflow; no lossy conversion. Required message-valued responses must be present.
+- Reject missing required logical values, empty strings, surrounding whitespace, and invalid enum values (including `UNSPECIFIED`). Optional values must not be supplied empty or with invalid values. Do not silently trim/normalize IDs.
+- Node and invitation IDs: nonempty, at most 128 ASCII characters matching `[A-Za-z0-9._:-]+`. Actor ID: 1–128 characters, no surrounding whitespace. Idempotency key: 16–128 characters, no surrounding whitespace. Do not use actor ID as authentication. Core public invitation Node IDs must remain UUIDs accepted by the Agent response validator.
+- Agent ID and list cursor: canonical lowercase UUID syntax. Enrollment ID is UUIDv4.
 - Timestamps are valid protobuf Timestamp values; expiration is determined by Fleet's clock. No client-supplied current time.
-- Core validates response presence, identity correlation, enum and cross-field invariants before using results. Invalid successful responses are protocol failures, not absence or proof of rollback.
+- Core validates response presence, identity correlation, enum, and cross-field invariants before using results (`502 FLEET_INVALID_RESPONSE` on invariant failure).
 
 ### Error and retry policy
 
 | gRPC status | Meaning | Core handling |
 |---|---|---|
-| `INVALID_ARGUMENT` | Malformed fields, unsupported filter or invalid TTL/version | Protocol/validation failure; no retry |
-| `UNAUTHENTICATED` | No authenticated caller (TLS handshake may fail before an RPC status exists) | Security/configuration failure; no retry loop |
-| `PERMISSION_DENIED` | Verified caller is not the configured Core identity | Security/configuration failure |
-| `NOT_FOUND` | Requested resource absent | FleetNotFoundError; only read ports documented as nullable convert to null |
-| `FAILED_PRECONDITION` | State/fence conflict, incompatible idempotency replay, rejected invitation or invariant violation | FleetConflictError; no automatic retry |
-| `UNAVAILABLE` | Transient backend/transport failure or ambiguous storage result | FleetUnavailableError; mutation outcome may be unknown |
-| `DEADLINE_EXCEEDED` / `CANCELLED` | Deadline/caller cancellation | Do not infer rollback; preserve mutation identity for reconciliation |
-| `INTERNAL` | Unexpected non-transient implementation failure | Sanitized failure; never assume mutation rolled back |
+| `INVALID_ARGUMENT` | Malformed fields, unsupported filter, or invalid TTL/input | Protocol/validation failure (`400`); no retry |
+| `UNAUTHENTICATED` | No authenticated caller (TLS handshake failure) | Security/configuration failure; no retry loop |
+| `PERMISSION_DENIED` | Verified caller is not the configured Core identity, or missing `x-arimms-actor-id` | Security/configuration failure |
+| `NOT_FOUND` | Requested resource absent | `FleetNotFoundError` (`404`); nullable read ports convert to `null` |
+| `FAILED_PRECONDITION` / `ALREADY_EXISTS` | State conflict, incompatible idempotency replay, rejected invitation, cooldown, or invariant violation | `FleetConflictError` (HTTP `409`); no automatic retry |
+| `UNIMPLEMENTED` | Explicitly deferred capability (`BRANCH[...]` with `google.rpc.ErrorInfo` domain `fleet.arimms.internal`) | `FleetBranchDeferredError` (HTTP `501`) |
+| `RESOURCE_EXHAUSTED` | Upstream rate/capacity exhaustion | `FleetUnavailableError` (HTTP `503 FLEET_UNAVAILABLE`) |
+| `UNAVAILABLE` | Transient backend/transport failure or ambiguous storage result | `FleetUnavailableError` (HTTP `503 FLEET_UNAVAILABLE`) |
+| `DEADLINE_EXCEEDED` / `CANCELLED` | Deadline/caller cancellation | Do not infer rollback; surface `503` |
+| `INTERNAL` | Unexpected non-transient implementation failure | Sanitized failure |
 
-Use typed validation/domain errors, not substring matching of errors. The single conflict status intentionally preserves the existing coarse domain conflict model. Never expose raw database errors, invitation tokens, recovery proofs or credentials in logs, status messages, tracing or metadata. Use `x-request-id` (existing correlation header, lowercase gRPC metadata) as gRPC metadata; the operation/idempotency fields in the proto are authoritative. No duplicate header authority.
+Use `x-request-id` (lowercase gRPC metadata) for correlation. Default deadline: 5 s (configurable); bounded retry for reads and idempotent commands on transient unavailability only.
 
-Default proposed total deadline: 5 s (configurable); bounded retry for reads and idempotent commands on transient unavailability only, within the original deadline. Preserve the exact command identity/payload on retry. Do not stack unbounded transport retries and workflow retries. On uncertain mutations, reconcile via the existing operation journal or replay with original keys/fence. Native Restate retains its own retry and terminal-error behavior.
+## 3. `arimms.fleet.v1.FleetService` (7 RPCs)
 
-## 3. RPC behavior
+### `CreateInvitation`
 
-### CreateInvitation
+- **Request:** `{ node_id, actor_id, idempotency_key, optional uint32 requested_ttl_seconds, optional string target_agent_id }` (field 1 `operation_id` is `reserved`).
+- **Response:** `{ invitation_id, node_id, EnrollmentOperationStatus status, invitation_token, google.protobuf.Timestamp expires_at }` (field 1 `operation_id` is `reserved`).
+- **Enums:** `EnrollmentOperationStatus`: `PENDING`, `EXCHANGED`, `CANCELLED`, `EXPIRED`.
+- **Behavior:** Issues a pending one-use invitation for an eligible `node_id` (`TTL` default 600s, explicit 60–86400s). Ordinary invitation (`target_agent_id` absent) authorizes an unregistered Agent ID only; targeted invitation (`target_agent_id` present) requires an existing registered Agent with no active enrollment and its latest revoked enrollment on the same `node_id`. Same `idempotency_key` and normalized fingerprint replays the same pending `invitation_token` and `expires_at` while escrow is valid; changed fingerprint or consumed/cancelled/expired state returns `FAILED_PRECONDITION`.
 
-**Purpose:** issue a pending one-use invitation for an eligible Node. Core authenticates and authorizes the actor, verifies Node eligibility and persists the operation intent before calling Fleet.
+### `CancelInvitation`
 
-**Preconditions:** valid actor/operation/key/Node; gate open with no pending owner for a new issuance. TTL absent = configured default; present = 60–86400 seconds and not above configured maximum. Ordinary invitation authorizes only a previously unregistered Agent ID. Targeted invitation requires the exact registered Agent, no active enrollment and its latest enrollment revoked on the same Node. No cross-Node reassignment. Recheck targeted eligibility and gate at exchange, in the existing atomic transaction. Issuance alone does not enroll an Agent or reserve successful exchange.
+- **Request:** `{ invitation_id }` (field 2 `operation_id` is `reserved`).
+- **Response:** `{}` (`CancelInvitationResponse`).
+- **Behavior:** Atomically invalidates a `PENDING` invitation and erases its replay escrow without revoking any enrollment. Already cancelled or expired returns `OK`; unknown `invitation_id` returns `NOT_FOUND`; already exchanged invitation returns `FAILED_PRECONDITION`. Mapped by Core `DELETE /api/v1/fleet/invitations/{invitationId}` → `204 No Content`.
 
-**Success:** return PENDING, matching operation/Node IDs, invitation ID, original token and expiration. Store invitation and encrypted replay escrow atomically. Do not expose credentials. Core must not journal/log plaintext invitation secrets outside the existing approved secret handling.
+### `GetAgent`
 
-**Replay:** key is scoped to authenticated Core identity; same key, operation and normalized fingerprint (principal, CREATE_INVITATION, Node, target or absence, effective TTL) returns the same pending token/expiry while valid escrow exists. Do not regenerate a token or extend TTL. Original actor/audit remains unchanged; actor is not part of the existing Fleet fingerprint. Core must persist the target in its own immutable operation intent/fingerprint and resend it from that record on pending-create recovery; absence and a concrete target are distinct intents. A replay is not a new gate acquisition; exchange still checks the gate. Changed fingerprint/operation, operation collision or consumed/cancelled/expired/non-replayable invitation → FAILED_PRECONDITION. Missing target → NOT_FOUND. Gate closed, target active/wrong Node/no revoked history → FAILED_PRECONDITION. Backend uncertainty → UNAVAILABLE.
+- **Request:** `{ agent_id }`.
+- **Response:** `{ AgentView agent }` where `AgentView` = `{ agent_id, optional enrollment_id, optional node_id, TrustStatus trust_status }` (`ACTIVE | REVOKED | UNKNOWN`).
+- **Behavior:** Returns one representative view rooted at the Agent registry: active enrollment if present, otherwise latest revoked enrollment (`enrolled_at DESC, enrollment_id DESC`); `UNKNOWN` if no enrollments exist. Multiple active enrollments return `FAILED_PRECONDITION`.
 
-### CancelInvitation
+### `ListAgents`
 
-**Preconditions:** valid invitation and its original operation ID. Unknown invitation → NOT_FOUND; mismatched operation or exchanged invitation → FAILED_PRECONDITION.
+- **Request:** `{ optional cursor, optional uint32 limit (1..50, default 20), optional node_id, optional TrustStatus trust_status (ACTIVE | REVOKED) }`.
+- **Response:** `{ repeated AgentView items, optional string next_cursor }`.
+- **Behavior:** Ascending `agent_id` order, cursor-paginated, one representative `AgentView` per registered Agent.
 
-**Success:** invalidate a pending invitation and erase its replay escrow atomically; never revoke an enrollment. Already cancelled or expired → OK, without recreating or reviving the invitation. Preserve the existing persisted-expiration handling; a logically expired pending record may be marked CANCELLED by cancellation, but cannot be exchanged. Repeat exact cancellation → OK. Exchange and cancellation race through the same transaction: only one can consume the pending invitation.
+### `GetActiveAgentByNode`
 
-### GetEnrollmentOperation
+- **Request:** `{ node_id }`.
+- **Response:** `{ AgentView agent }` (`ACTIVE`, `node_id` matching request, `enrollment_id` present).
+- **Behavior:** Exact invariant lookup for the sole active enrollment on `node_id`. Zero matches → `NOT_FOUND`; multiple active enrollments → `FAILED_PRECONDITION`.
 
-**Preconditions:** valid operation ID. Unknown → NOT_FOUND.
+### `RevokeAgent`
 
-**Success:** return matching operation, invitation and Node IDs. Map stored REDEEMED to EXCHANGED; pending at/past expiry is reported EXPIRED. `agent_id` and `enrollment_id` are both present exactly when EXCHANGED, representing the original committed generation, even after later revoke or re-enroll. Read these from the historical invitation/exchange record, not the Agent's current enrollment. No token or credential ID. Missing/inconsistent historical IDs → FAILED_PRECONDITION. Read-only; safe to retry.
+- **Request:** `{ agent_id, enrollment_id, node_id, reason }`.
+- **Response:** `{}` (`RevokeAgentResponse`).
+- **Behavior:** Idempotently revokes an enrolled Agent's active enrollment + scoped credentials (OpAMP & OTLP), cancels any pending invitations for `node_id`, and disconnects live OpAMP sessions. Accepts empty `agent_id` and `enrollment_id` when `node_id` is provided and only has `PENDING` invitations (when provided, `agent_id` and `enrollment_id` must both be set). `reason` records audit context (e.g., `MANUAL_UNLINK`, `ASSET_UNMAPPED`, `ASSET_RETIRED`, `ASSET_PURGED`). Primary async revocation path uses NATS JetStream (`fleet.agent.revoked`); `RevokeAgent` serves as the synchronous gRPC fallback when NATS is disabled.
 
-### GetAgent
+### `GetInventorySummary`
 
-**Preconditions:** valid Agent ID. Unknown Agent → NOT_FOUND.
+- **Request:** `{}` (`GetInventorySummaryRequest`).
+- **Response:** `{ generated_at, lifecycle { total_agents, active_nodes, recently_enrolled_24h, by_trust_status { active, revoked } }, connectivity { by_status { online, offline }, online_rate, stale_24h }, configuration { by_state { converged, pending, error, unassigned } } }`.
+- **Behavior:** Computed via a single MongoDB `$facet` aggregation rooted in `identity_agents`. Fails closed (`FAILED_PRECONDITION`) if any agent has multiple `ACTIVE` enrollments or has no `ACTIVE`/`REVOKED` enrollment. Derives `ONLINE | OFFLINE` connectivity from `identity_agents.last_seen_at` (`< 90s` => `ONLINE`, otherwise `OFFLINE`), computes `online_rate = ONLINE / ACTIVE` rounded to 4 decimal places (`0` when `ACTIVE == 0`), and joins `fleet_assignments` for V2 `configuration.by_state` (`CONVERGED`, `PENDING`, `ERROR`, `UNASSIGNED`).
+- **Core Fail-Closed Invariants (`502 FLEET_INVALID_RESPONSE` if violated):**
+  - `lifecycle.by_trust_status.active + lifecycle.by_trust_status.revoked == lifecycle.total_agents`
+  - `connectivity.by_status.online + connectivity.by_status.offline == lifecycle.by_trust_status.active`
+  - `configuration.by_state.converged + configuration.by_state.pending + configuration.by_state.error + configuration.by_state.unassigned == lifecycle.by_trust_status.active`
+  - `lifecycle.active_nodes <= lifecycle.by_trust_status.active`, `connectivity.stale_24h <= connectivity.by_status.offline`, `lifecycle.recently_enrolled_24h <= lifecycle.total_agents`, and `connectivity.online_rate` matches `round_4dp(ONLINE / ACTIVE)`.
 
-**Success:** one `AgentView` rooted at Agent registry; select the active enrollment, otherwise latest revoked by `enrolled_at DESC, enrollment_id DESC`. No enrollment → UNKNOWN, with enrollment and Node absent. ACTIVE/REVOKED requires enrollment ID; Node present when associated. No credential join required to identify a generation. Multiple active enrollments or invalid selected record → FAILED_PRECONDITION. Read-only; safe to retry.
+## 4. Additional Implemented Fleet gRPC Services
 
-### ListAgents
+All four services below run on the same private mTLS gRPC listener (`fleet-manager:18083`). Domain errors map via `google.rpc.ErrorInfo` (domain `fleet.arimms.internal`) for deferred branches (`UNIMPLEMENTED` → HTTP `501`) and conflicts (`FAILED_PRECONDITION` / `ALREADY_EXISTS` → HTTP `409`).
 
-**Preconditions:** cursor absent for first page, otherwise canonical Agent ID (exclusive); limit absent = 20, range 1–50; optional Node filter applies to representative enrollment. Optional trust filter accepts only ACTIVE/REVOKED (absence includes UNKNOWN). Reject present-empty or unsupported filters. A cursor is a position, not a requirement that the referenced Agent still exists.
+### `arimms.fleet.identity.v1.AgentRuntimeService` (`proto/fleet/identity/v1/runtime.proto`)
 
-**Success:** one representative per registered Agent, identical selection semantics to GetAgent. Apply filters before taking the page. Sort ascending by Agent ID, return at most limit rows. `next_cursor` exists only if additional matching rows exist; equals last returned Agent ID. Empty page = OK with no next cursor. No duplicates within a page; keep filters fixed across pagination. Live query, not a cross-page snapshot. Do not silently choose among multiple active enrollments in returned candidates; conflict → FAILED_PRECONDITION. Read-only; safe to retry.
+| RPC | Request → Response | Notes |
+|---|---|---|
+| `GetAgentRuntime` | `{ agent_id }` → `{ agent_id, live, os, env, service_name, service_version, advertised_capabilities[], available_components { hash, complete, items[], reported_at }, host_tags }` | Read-only live session inspection. Offline returns `live=false`. |
+| `CheckCompatibility` | `{ agent_id, required_components[] }` → `{ compatible, reason, missing[] }` | Offline returns `compatible=false`, `reason="RUNTIME_NOT_ELIGIBLE"`. |
 
-### GetActiveAgentByNode
+### `arimms.fleet.config.v1.ConfigurationService` (`proto/fleet/v1/configuration.proto`)
 
-**Preconditions:** valid Node reference. This is an exact invariant lookup, not ListAgents(limit=1).
+| RPC | Request → Response | Notes |
+|---|---|---|
+| `CreateRevision` | `{ raw_yaml, description }` → `{ revision, deduplicated }` | Requires `x-arimms-actor-id`. SecretGuard + `ar-imms-otelcol validate`; deduplicates by LF-normalized SHA-256. |
+| `GetRevision` | `{ revision_id }` → `{ revision }` | Immutable `Revision` (`RAW_YAML \| COMPOSER`, `VALIDATED`). |
+| `ListRevisions` | `{ cursor, limit, source }` → `{ items[], next_cursor }` | Descending creation order; returns `RevisionSummary[]` (no `raw_yaml`). |
+| `ValidateConfig` | `{ raw_yaml }` → `{ valid, required_components[], diagnostics[] }` | Dry-run SecretGuard + `otelcol validate`. |
+| `ListCatalogComponents` | `{ kind }` → `{ catalog_version, items[] }` | Curated `ar-imms-otelcol` catalog and JSON schemas. |
+| `ListTemplates` | `{ cursor, limit }` → `{ items[], next_cursor }` | Copy-on-Create starter templates. |
+| `InstantiateTemplate` | `{ template_id, params_json, inherit_live }` → `{ draft_json, raw_yaml_preview, required_components[] }` | Independent draft instantiation. |
+| `ComposeRevision` | `{ composer_json, dry_run, description }` → `{ valid, raw_yaml, required_components[], diagnostics[], revision, deduplicated }` | `dry_run=false` requires `x-arimms-actor-id`. |
 
-**Success:** precisely one active enrollment, registered Agent exists, returned Node matches request and enrollment ID present. No active enrollment → NOT_FOUND (not an assertion that Core's Node does not exist). More than one active enrollment, missing Agent or invalid record → FAILED_PRECONDITION. Read-only; safe to retry.
+### `arimms.fleet.rollout.v1.RolloutService` (`proto/fleet/rollout/v1/rollout.proto`)
 
-### CloseEnrollmentGate
+- **Enums:**
+  - `ManagedBy`: `MANUAL`, `POLICY`
+  - `AssignmentState`: `PENDING`, `CONVERGED`, `ERROR`
+  - `DeploymentStatus`: `IN_PROGRESS`, `COMPLETED`, `COMPLETED_WITH_FAILURES`
+  - `DeploymentTargetState`: `QUEUED`, `DISPATCHED`, `SKIPPED`
+- **Metadata:** Mutating RPCs require `x-arimms-actor-id`; idempotent RPCs require `x-idempotency-key` or `request.idempotency_key`. Supports both `linux` and `windows` targets.
 
-**Purpose:** fence Node lifecycle operations, including existing synchronous asset lifecycle callers. Core owns eligibility policy.
+| RPC | Request → Response | Notes |
+|---|---|---|
+| `AssignAgent` | `{ agent_id, revision_id, idempotency_key }` → `{ assignment }` | Sets `MANUAL` lock, pushes `$REMOTE_CONFIG` via OpAMP. |
+| `GetAssignment` | `{ agent_id }` → `{ assignment }` | Returns `state` (`PENDING \| CONVERGED \| ERROR`), hashes, `previous_revision_id`. |
+| `RollbackAgent` | `{ agent_id, target_revision_id, idempotency_key }` → `{ assignment }` | Falls back to `previous_revision_id` when `target_revision_id` is omitted. |
+| `ReleaseManualOwnership` | `{ agent_id, idempotency_key }` → `{ assignment }` | Transitions `MANUAL` → `POLICY` and triggers policy re-evaluation. |
+| `CreateDeployment` | `{ revision_id, target_agent_ids[], force_override, idempotency_key, ...deferred }` → `{ deployment, deduplicated }` | Enqueues targets onto NATS JetStream `FLEET_COMMANDS` (`fleet.rollout.reconcile.<agent_id>`). Deferred fields (`target_query`, `canary_percent`, `strategy`, `scheduled_at`) return `UNIMPLEMENTED`. |
+| `ListDeployments` | `{ cursor, limit, status }` → `{ items[], next_cursor }` | Cursor-paginated `DeploymentSummaryItem[]`. |
+| `GetDeployment` | `{ deployment_id }` → `{ deployment }` | Summary (`total, queued, dispatched, skipped, pending, converged, error`) + `targets[]` (each with `state` and `assignment_state`). |
+| `RollbackDeploymentTarget` | `{ deployment_id, agent_id, idempotency_key, atomic_all }` → `{ deployment_id, agent_id, target_state, assignment }` | `atomic_all=true` returns `UNIMPLEMENTED`. |
+| `CreatePolicy` | `{ name, selector, desired_revision_id, enabled, idempotency_key, ...deferred }` → `{ policy, matched_agents[], overridden_warnings[], overridden_manual_agents[] }` | Exact-match selector (`1..16` pairs); deterministic tie-breaking (specificity DESC, `updated_at` DESC, `policy_id` ASC) emits `overridden_warnings[]`. Deferred fields (`selector_cel`, `priority`, `remediation_script`) return `UNIMPLEMENTED`. |
+| `ListPolicies` | `{ cursor, limit, optional enabled }` → `{ items[], next_cursor }` | Each item has `policy`, `matched_count`, `overridden_warning_count`, `overridden_manual_count`. |
+| `GetPolicy` | `{ policy_id }` → `{ policy, matched_agents[], overridden_warnings[], overridden_manual_agents[] }` | Live match and override breakdown. |
+| `UpdatePolicy` | `{ policy_id, name, selector, clear_selector, desired_revision_id, enabled, ...deferred }` → `{ policy, matched_agents[], overridden_warnings[], overridden_manual_agents[] }` | Re-evaluates affected agents. |
+| `DeletePolicy` | `{ policy_id }` → `{}` | Leaves running Collector configs untouched; re-evaluates remaining policies. |
 
-**Preconditions:** valid Node and operation. A gate may be absent (default OPEN) or already CLOSED with no pending operation. A different pending owner or reused operation for another Node/kind → FAILED_PRECONDITION.
+### `arimms.fleet.operations.v1.OperationsService` (`proto/fleet/operations/v1/operations.proto`)
 
-**Success:** atomically acquire exclusive ownership, set CLOSED, increment version, and persist immutable previous state plus exact active enrollment snapshot (Agent ID, enrollment ID; absent when no active enrollment). Multiple active enrollments or inconsistent binding → FAILED_PRECONDITION, no arbitrary selection. Serialize acquisition with invitation and exchange via the existing gate transaction/write fence. Close does not revoke or cancel credentials/invitations by itself.
+All 5 RPCs require `x-arimms-actor-id` (`PermissionDenied`).
 
-**Replay:** same Node/operation returns original snapshot, even after completion. It does not reacquire a gate, increment version again or read a newer enrollment. Ambiguous post-commit failure → retry same operation, not a new one.
-
-### CompleteEnrollmentGate
-
-**Preconditions:** valid Node/operation, exact acquired version, final OPEN or CLOSED (Core decides). Missing acquisition → NOT_FOUND. Wrong owner, Node, version, kind or changed final state → FAILED_PRECONDITION.
-
-**Success:** atomically release the matching pending ownership, set requested final state, increment gate version and record the completion outcome. Does not perform unlink, change credentials or claim that the overall Core workflow finished. No COMPLETED gate state. Replay of identical historical completion returns OK without touching any newer gate. For unlink, Core may complete only after confirmed technical effects and business finalization, or safe pre-unlink compensation. Unknown unlink outcome must not reopen the gate.
-
-## 4. Restate and event alignment
-
-Native Restate and signed enrollment events are separate transports, not additional gRPC RPCs. The shared [Restate lifecycle v2 contract](restate-lifecycle-v2.md) and [enrollment event v2 contract](enrollment-event-v2.md) own their respective JSON wire schemas. The shared [communication configuration](communication-config-v1.md) owns transport, PKI and code-generation decisions. All are proposed together for the G01.2 freeze.
-
-Both gate adapters call the same application use cases and MongoDB operation history. All transport representations identify the same immutable Enrollment ID; never use a credential ID as a binding fence. Keep the eight RPC signatures unchanged. The new gRPC service remains v1; native lifecycle and event payloads move to v2 at coordinated cutover.
-
-## 5. Source impact and cutover checklist
-
-Source evidence: `fleet-manager(5).zip`, `core-backend(3).zip`, companion `fleet.proto`. The following is a target change list, not a claim that implementation already exists.
-
-| Location | Required change |
-|---|---|
-| Fleet `identity/infrastructure/mongodb/queries.go`, `installation_list.go` | Project enrollment ID directly; remove credential-ID dependency for identity queries. |
-| Fleet `exchange.go`, `enrollment_outbox.go` | Invitation already stores enrollment ID; publish that ID instead of credential ID, in same transaction. |
-| Fleet `gate.go`, `unlink.go`, `revocation.go`, identity ports | Snapshot enrollment ID; resolve exact enrollment directly instead of credential anchor; preserve fence/history/atomic revocation. |
-| Fleet `delivery/restate/{contracts,lifecycle,errors}.go` | Align semantic values and version; preserve native durable transport and failure classification. |
-| Core `agent-management/infrastructure/fleet/` | Replace HTTP adapters with generated gRPC client adapter; preserve application ports and error translation. |
-| Core `agent-management/presentation/restate/` | Update `fleet-lifecycle.contract.ts`, unlink validation/workflow and `enrollment-event-envelope.ts` together with Fleet. |
-| Core invitation use case, public request DTO, operation fingerprint and persistence | Add optional `target_agent_id`; authorize and persist exact intent; pass to Fleet. |
-| Core synchronization and binding projection | Consume enrollment ID from both status and event; keep Core-owned business binding identity distinct. |
-| Infra and shared docs | Pin same shared revision, use existing PKI, private gRPC listener, update env/deployment/test harnesses. |
-| Telemetry Agent | No wire schema change planned; verify strict existing HTTPS enrollment/recovery and same-ID re-enrollment. |
-
-Clean break requires stopping old writers, draining or explicitly discarding pending dev workflow/outbox state and resetting affected disposable Core/Fleet databases, Restate journals and local Agent enrollment state before fresh E2E. Do not replay old credential-ID snapshots/events into new handlers. Do not reset production data or automate deletion. If any environment must retain history, stop: it needs a separate migration plan outside G01.2. Remove old Core-only HTTP transport after coordinated cutover; keep Agent and Ingress routes.
-
-## 6. Contract verification / freeze gates
-
-- [ ] Same shared revision on Core/Fleet; Buf lint, generate and compile both language bindings. Confirm exact optional presence, enum handling and int64 mapping.
-- [ ] Agree ID validation constraints, status mapping, retry deadline, Restate/event version decision and native JSON authority in shared docs; reconcile comments in proto.
-- [ ] mTLS: valid Core succeeds; wrong CA, missing client cert, Ingress client, wrong server hostname rejected. No public gRPC exposure.
-- [ ] Invitation ordinary/targeted success; same key replay, changed target/TTL conflict, cancellation/expiry, concurrent exchange/close, no duplicate generation.
-- [ ] Query historical exchange after re-enroll; representative selection, pagination/filtering, no-active and multi-active cases.
-- [ ] Same gate operation through gRPC and Restate returns same original snapshot; competing owner conflicts; historical completion cannot modify a newer gate.
-- [ ] Fault injection before/after transaction commit; durable unlink replay and outbox duplicate delivery do not affect newer enrollment. Status/event/snapshot equality tested.
-- [ ] Native Agent E2E: enroll → OpAMP/OTLP accepted → unlink/revoke → old credentials denied (new authentication/introspection; live-session teardown is G01.3) → targeted re-enroll same Agent ID/new enrollment/new credentials → new access accepted. Restart/recovery checked. Run existing Windows/Linux CI and security gates.
-
-**Open before freeze:** reconcile existing enrollment-identity, architecture, inventory and OpenAPI documents with the new companion contracts; their current contents were not available when preparing this patch. Resolve every contradiction before implementation. Verify actual Buf configuration and generate/compile both bindings. No runtime verification is claimed. Credential rotation, new session management and extended inventory remain out of scope.
+| RPC | Request → Response | Notes |
+|---|---|---|
+| `CaptureSnapshot` | `{ agent_id, pipeline, max_items, timeout_ms, ...deferred }` → `{ snapshot_id, signal, items_json[], truncated, captured_at }` | OpAMP `CustomMessage` `io.arimms.snapshot.v1`. |
+| `PreviewProcessor` | `{ signal, snapshot_items_json[], draft_processor_yaml, ...deferred }` → `{ before_json[], after_json[], warnings[] }` | Zero-network isolated `ar-imms-otelcol` sandbox. |
+| `GetAgentDiagnostics` | `{ agent_id, max_log_lines, timeout_ms, ...deferred }` → `{ agent_id, overall_healthy, start_time_unix_nano, components_health[], error_logs[], truncated, redacted, captured_at }` | OpAMP `CustomMessage` `io.arimms.diagnostics.v1`. |
+| `RestartCollector` | `{ agent_id, idempotency_key, ...deferred }` → `{ operation_id, agent_id, status, previous_start_time_unix_nano, new_start_time_unix_nano, requested_at, verified_at, last_error }` | Native OpAMP `CommandType_Restart`; 60s `RESTART_COOLDOWN` and 30s verification window. |
+| `GetRestartOperation` | `{ operation_id }` → `{ operation_id, agent_id, status, previous_start_time_unix_nano, new_start_time_unix_nano, requested_at, verified_at, last_error }` | Mapped to `GET /api/v1/fleet/operations/{operationId}` (`COLLECTOR_RESTART` only). |

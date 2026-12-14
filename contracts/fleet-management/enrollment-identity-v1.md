@@ -27,25 +27,25 @@ sequenceDiagram
     C->>F: CreateInvitation (gRPC/mTLS)
     F-->>C: Pending invitation + secret
     A->>F: HTTPS exchange (stable Agent ID + attempt + proof)
-    F->>F: Atomic Agent / Enrollment / Credentials / outbox
+    F->>F: Atomic Agent / Enrollment / Credentials
     F-->>A: OpAMP and OTLP credentials
-    F-->>C: Signed enrollment event v2 via Restate
+    F-->>C: fleet.enrollment.completed via NATS JetStream (FLEET_EVENTS)
     A->>S: Provision protected OpAMP credential
     S->>F: Authenticated OpAMP WSS
 ```
 
-Core checks IAM and Node eligibility before requesting invitation; Fleet enforces gate and technical identity constraints at issuance/exchange. Ordinary invitation only authorizes a new Agent ID. Targeted invitation includes `target_agent_id` and requires exact registered Agent, no active enrollment, latest revoked enrollment on the same Node; no cross-Node move in G01.2. Recheck in the exchange transaction. New authorized generation has the same Agent ID, new Enrollment ID and new credentials.
+Core checks IAM and Node eligibility before requesting invitation; Fleet enforces technical identity constraints at issuance/exchange. Ordinary invitation only authorizes a new Agent ID. Targeted invitation includes `target_agent_id` and requires exact registered Agent, no active enrollment, latest revoked enrollment on the same Node; no cross-Node move. Recheck in the exchange transaction. New authorized generation has the same Agent ID, new Enrollment ID and new credentials.
 
-Core public `POST /api/v1/fleet/invitations` retains its existing IAM, idempotency header, Node UUID and response envelope; add optional `target_agent_id` (canonical lowercase UUID; absent for ordinary invitation; null/empty/invalid rejected). Store target in immutable operation intent and fingerprint, propagate on initial creation AND pending replay after uncertain result. The original operation, target, Node and TTL must be reused. Core public API details are maintained in Core `api/v1/agent-enrollment.yaml` and controller DTOs; gRPC fields are defined in proto, not duplicated here. Fleet may reject target eligibility independently of Core business authorization. Do not send target field in Agent exchange; invitation token binds the target.
+Core public `POST /api/v1/fleet/invitations` retains its existing IAM, `Idempotency-Key` header, Node UUID, and `{ data, meta }` response envelope (`invitation_id`, `node_id`, `status`, `expires_at`, `invitation_token` — no `operation_id`), with optional `target_agent_id` (canonical lowercase UUID; absent for ordinary invitation; null/empty/invalid rejected). Pending invitations can be cancelled via `DELETE /api/v1/fleet/invitations/{invitationId}` (`204 No Content`). Core public API details are maintained in Core `api/v1/agent-enrollment.yaml` and [fleet-identity-inventory-v1.openapi.yaml](../openapi/fleet-identity-inventory-v1.openapi.yaml); gRPC fields are defined in `fleet.proto`. Fleet may reject target eligibility independently of Core business authorization. Do not send target field in Agent exchange; invitation token binds the target.
 
 Fleet commits registration, enrollment, both scoped credentials, invitation redemption, attempt/recovery escrow and outbox together. Same durable attempt and recovery proof recover original result only while valid; revoked/expired recovery cannot restore access. Do not create new enrollment on uncertain outcome. Scope, expiry and active enrollment checks must precede authorization. Preserve encrypted escrow and token digests; never log raw secrets.
 
 ## Transport and trust
 
-- Core synchronous lifecycle: [gRPC behavior](grpc-contract-v1.md) and proto. Core→Fleet unlink: [native Restate lifecycle v2](restate-lifecycle-v2.md); Fleet→Core notification: [signed event v2](enrollment-event-v2.md). These must identify the same historical Enrollment ID.
+- Core synchronous lifecycle: [gRPC behavior](grpc-contract-v1.md) and `fleet.proto`. Core→Fleet revocation: transactional MongoDB revoke + `platform_outbox` event published onto NATS JetStream (`fleet.agent.revoked`) with synchronous gRPC `FleetService/RevokeAgent` fallback; Fleet→Core enrollment notification: NATS JetStream `FLEET_EVENTS` (`fleet.enrollment.completed`) ([event contract v2](enrollment-event-v2.md)). These identify the same historical Enrollment ID.
 - Agent exchange/recovery and Ingress introspection: [HTTP v1 wire schema](../openapi/fleet-agent-http-v1.openapi.yaml). Do not add Enrollment ID, target or schema-version field to existing Agent JSON. Agent uses strict decoding. Ingress validates only OTLP credentials with dedicated mTLS identity and no positive cache.
 - Supervisor WSS: [C04](opamp-integration-v1.md). OpAMP token `opamp.connect` is separate from Collector `otlp.write` token. Current source issues OTLP token with 90-day expiry; OpAMP may have null expiry, and non-null expiry is enforced. Neither token authorizes Core API or the other scope.
-- Close gate captures exact enrollment and exclusive owner/fence; native unlink revokes that generation and both scoped credentials atomically; complete gate releases exact owner. Replay cannot revoke a newer generation or reopen its gate. Live-session fencing/disconnect enhancements belong to G01.3; revoked credentials deny subsequent authenticated callbacks and reconnects, not necessarily terminate Collector.
+- Revocation (`UnlinkAgentBindingUseCase` / Asset Topology `unmap`, `retire`, `purge`) commits locally in a MongoDB transaction, clears `Asset.agent_id`, and emits `fleet.agent.revoked`. Fleet's `RevocationConsumer` (or `RevokeAgent` fallback) idempotently revokes that enrollment generation and both scoped credentials, cancels pending invitations on the Node, and disconnects the live OpAMP session. Replay cannot revoke a newer enrollment generation.
 - Credential rotation, broader rebind, cross-Node reassignment, observation scope, and remote configuration remain later work. No migration/backfill or compatibility layer for disposable dev identity state. No automatic deletion of production data.
 
 ## Verification

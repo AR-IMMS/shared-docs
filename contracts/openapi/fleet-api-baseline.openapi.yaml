@@ -7,13 +7,18 @@ info:
     Draft reusable components for the Fleet Manager REST API.
 
     This reusable HTTP baseline does not define paths. Core-to-Fleet synchronous
-    calls use the G01.2 gRPC contract; Agent and Ingress HTTP are defined in
-    fleet-agent-http-v1.openapi.yaml. Native Restate is separate.
+    calls use the mTLS gRPC contract; Agent and Ingress HTTP are defined in
+    fleet-agent-http-v1.openapi.yaml. Async enrollment and revocation events use
+    NATS JetStream (`FLEET_EVENTS`), and bulk rollout fan-out uses NATS JetStream
+    (`FLEET_COMMANDS`).
 
     Native OpAMP communication is outside this REST baseline.
 
     Decision status:
-    - Response envelopes and common Problem Details: PROPOSED.
+    - Response envelopes and common Problem Details: aligned with Core API conventions.
+    - Current live `core-backend` REST APIs follow `fleet-identity-inventory-v1.openapi.yaml`
+      and `fleet-configuration-v1.openapi.yaml` (`{ data, meta, pagination? }` envelopes,
+      cursor pagination, and RFC 9457 `ProblemDetails`).
     - Endpoint paths, authentication, schemas, error codes, idempotency
       scopes, and retention: defined by each approved boundary contract.
     - Agent compatibility must be verified before changing production

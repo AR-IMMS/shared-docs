@@ -101,7 +101,7 @@ sequenceDiagram
     Note over Fleet,Sup: If credential revoked, deny session before config delivery
 ```
 
-- Connected-session config updates require a live notification/wakeup path in Fleet Management plus retry/reconciliation. `opamp-go` does not automatically watch the Core/Fleet database.
+- Live-session config updates use NATS Core (`fleet.conn.<agent_id>.cmd`) and persistent reconciliation reads from MongoDB. `opamp-go` does not automatically watch the Core/Fleet database.
 - Core outage and Fleet outage are distinct. Local Collector may continue under last-working config, subject to explicit policy and pinned behavior.
 - Revocation commits first and denies subsequent authenticated callbacks and reconnects. Immediate matching-session disconnect and policy delivery fencing are G01.3/later acceptance. It does **not automatically mean stop the Collector**. Exact live-session race and bounded enforcement required.
 - `accepted`, `published`, `reported applied`, `effective`, `Collector ready`, and `OTLP delivered` must remain distinguishable.
@@ -109,7 +109,7 @@ sequenceDiagram
 ## Minimal tests
 
 1. Authenticated WSS + stable UID mapping; wrong binding and revoked credentials rejected.
-2. Remote config updates while Supervisor remains connected; unchanged config no-op.
+2. Remote config updates while Supervisor session is live; unchanged config no-op.
 3. Local/remote merge with component name/pipeline conflict; verify effective applied config.
 4. Disconnect between publication/apply/ack, restart Fleet, reconnect and resolve latest desired.
 5. Invalid config rollback with old hash attribution and restored Collector running.
@@ -125,6 +125,6 @@ sequenceDiagram
 - O05: credential scope/rotation and revocation timing with existing online sessions; fallback during Fleet outage.
 - O06: exact Fleet session/auth persistence design and cross-system API credentials (outside protocol).
 
-## Historical Fleet Manager identity implementation snapshot (2026-11-21; superseded for current implementation status)
+## Historical Fleet Manager identity implementation snapshot (2026-11-21; historical only)
 
-At that historical snapshot the Fleet branch contained Mongo-backed credential digest verification, one-time UID pinning, and `Application.Run` wiring for the OpAMP callback adapter and listener. `OPAMP_ENABLED` defaults to false; when enabled, startup still requires the Mongo verifier and mandatory authenticated callbacks, and non-loopback listeners require TLS. Credential provisioning/revocation endpoints, Core authorization, token expiry and rotation, and recovery/rebinding operations are not present, so production deployments must keep the listener disabled until those security prerequisites and C01/C04 decisions are resolved. Hosted UID continuity, Mongo binding/revocation, Ubuntu/Windows Go tests, and quality checks passed. A new application-level Mongo plus pinned Supervisor test passed locally under the race detector and covers actual `Application.Run` startup, readiness, authenticated UID binding, shutdown, listener-bind failure cleanup, and index-conflict startup failure. Hosted CI for this test remains pending. Neither test approves an automatic recovery/rebind policy.
+At that historical snapshot the Fleet branch contained Mongo-backed credential digest verification, one-time UID pinning, and `Application.Run` wiring for the OpAMP callback adapter and listener. `OPAMP_ENABLED` defaults to false; when enabled, startup still requires the Mongo verifier and mandatory authenticated callbacks, and non-loopback listeners require TLS. Credential provisioning/revocation endpoints, Core authorization, token expiry and rotation, and recovery/rebinding operations were not yet present at that snapshot, so earlier deployments kept the listener disabled until those prerequisites were resolved. Hosted UID continuity, Mongo binding/revocation, Ubuntu/Windows Go tests, and quality checks passed. A new application-level Mongo plus pinned Supervisor test passed locally under the race detector and covers actual `Application.Run` startup, readiness, authenticated UID binding, shutdown, listener-bind failure cleanup, and index-conflict startup failure. Hosted CI for this test remains pending. Neither test approves an automatic recovery/rebind policy.

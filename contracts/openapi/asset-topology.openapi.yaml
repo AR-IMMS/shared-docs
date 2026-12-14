@@ -7,6 +7,9 @@ info:
     This REST/OpenAPI surface is separate from the Asset & Topology application
     contracts used by backend modules. Flow 1 provides no Data Center create or
     update operation. Parent references are chosen at creation and are immutable.
+servers:
+  - url: https://core.example.com
+    description: Example Core deployment; use the configured trusted origin
 
 paths:
   /api/v1/asset-topology/asset-models:
@@ -22,7 +25,7 @@ paths:
           in: query
           required: false
           description: Filter Models by Asset Type. Omission lists all Models.
-          schema: { type: string, enum: [NODE] }
+          schema: { type: string, enum: [NODE, PDU, COOLING] }
       responses:
         '200':
           description: Asset Model catalog entries in stable ID order.
@@ -54,7 +57,7 @@ paths:
         - name: asset_type
           in: query
           required: false
-          schema: { type: string, enum: [NODE] }
+          schema: { type: string, enum: [NODE, PDU, COOLING] }
         - name: lifecycle_state
           in: query
           required: false
@@ -67,6 +70,16 @@ paths:
           in: query
           required: false
           description: Filter by current Rack placement. Omit to include all Assets; true includes placed Assets and false includes unplaced Assets.
+          schema: { type: boolean }
+        - name: agent_id
+          in: query
+          required: false
+          description: Filter by active Fleet-managed Agent ID projection.
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: has_agent
+          in: query
+          required: false
+          description: Filter by active Fleet-managed Agent projection presence.
           schema: { type: boolean }
         - name: search
           in: query
@@ -160,17 +173,12 @@ paths:
         schema: { type: string, minLength: 1, maxLength: 128 }
     post:
       operationId: retireAsset
-      summary: Retire an unassigned, unbound Asset
+      summary: Retire an unassigned Asset and revoke any active Fleet Agent binding
+      description: Retires an ACTIVE, unmapped Asset inside a MongoDB transaction. If an active Fleet binding exists, Core revokes it locally, clears agent_id, and appends a FleetAgentRevoked outbox event delivered asynchronously via NATS JetStream.
       security:
         - HumanAccessToken: []
       x-required-permissions: [asset:manage]
       x-required-role: IT_ADMIN
-      parameters:
-        - name: Idempotency-Key
-          in: header
-          required: false
-          description: Optional transition key. Existing clients may omit it; pending operations can be retried by operation_id.
-          schema: { type: string, minLength: 1, maxLength: 128 }
       responses:
         '204':
           description: Asset retired or already retired.
@@ -190,66 +198,14 @@ paths:
     post:
       operationId: unretireAsset
       summary: Restore a retired Asset to ACTIVE
-      description: Restores Asset lifecycle state to ACTIVE. The Node enrollment gate remains closed until a separately authorized gate operation opens it.
+      description: Restores Asset lifecycle state to ACTIVE.
       security:
         - HumanAccessToken: []
       x-required-permissions: [asset:manage]
       x-required-role: IT_ADMIN
-      parameters:
-        - name: Idempotency-Key
-          in: header
-          required: false
-          schema: { type: string, minLength: 1, maxLength: 128 }
       responses:
         '204': { description: Asset restored; no response body. }
         '400': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
-        '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
-        '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
-        '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
-        '409': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
-        '503': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
-
-  /api/v1/asset-topology/node-lifecycle-operations:
-    get:
-      operationId: listPendingNodeLifecycleOperations
-      summary: List pending Node retirement and unassignment operations
-      security:
-        - HumanAccessToken: []
-      x-required-permissions: [asset:manage]
-      x-required-role: IT_ADMIN
-      parameters:
-        - name: limit
-          in: query
-          required: false
-          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
-      responses:
-        '200':
-          description: Pending operations without secrets or caller supplied identity, in the standard response envelope.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/NodeLifecycleOperationsResponse' }
-        '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
-        '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
-        '409': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
-  /api/v1/asset-topology/node-lifecycle-operations/{operation_id}/retry:
-    parameters:
-      - name: operation_id
-        in: path
-        required: true
-        schema: { type: string, minLength: 1, maxLength: 128 }
-    post:
-      operationId: retryNodeLifecycleOperationById
-      summary: Retry a pending Node lifecycle operation using the same Fleet operation ID
-      security:
-        - HumanAccessToken: []
-      x-required-permissions: [asset:manage]
-      x-required-role: IT_ADMIN
-      responses:
-        '200':
-          description: Current durable operation status in the standard response envelope.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/NodeLifecycleOperationResponse' }
         '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
@@ -331,19 +287,15 @@ paths:
         '409': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
     delete:
       operationId: unmapAsset
-      summary: Unmap an Asset and retain its placement history
+      summary: Unmap an Asset while retaining placement history and revoking any active Fleet Agent binding
+      description: Unmaps an active placement inside a MongoDB transaction. If an active Fleet binding exists, Core revokes it locally, clears agent_id, and appends a FleetAgentRevoked outbox event delivered asynchronously via NATS JetStream.
       security:
         - HumanAccessToken: []
       x-required-permissions: [asset:manage]
       x-required-role: IT_ADMIN
-      parameters:
-        - name: Idempotency-Key
-          in: header
-          required: false
-          description: Optional transition key. Existing clients may omit it; pending operations can be retried by operation_id.
-          schema: { type: string, minLength: 1, maxLength: 128 }
       responses:
         '204': { description: Asset unmapped. }
+        '409': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '503': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
@@ -379,8 +331,8 @@ paths:
         schema: { type: string, minLength: 1, maxLength: 128 }
     delete:
       operationId: purgeAsset
-      summary: Permanently delete an unreferenced Asset
-      description: Deletes the Asset record while retaining Audit Facts, QR history, and Asset placement history. The Asset must not be in maintenance, placed, bound to an Agent, have an active QR mapping, or have a pending lifecycle operation.
+      summary: Permanently delete an unplaced Asset and revoke any active Fleet Agent binding
+      description: Deletes the Asset record while retaining Audit Facts, QR history, and Asset placement history inside a MongoDB transaction. If an active Fleet binding or pending invitation exists, Core emits a FleetAgentRevoked outbox event delivered asynchronously via NATS JetStream.
       security: [{ HumanAccessToken: [] }]
       x-required-permissions: [asset:manage]
       x-required-role: IT_ADMIN
@@ -390,6 +342,7 @@ paths:
         '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '409': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '503': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
 
   /api/v1/asset-topology/data-centers/{data_center_id}/sites:
     parameters:
@@ -470,6 +423,7 @@ paths:
           $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
         '404':
           $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
+
     patch:
       operationId: updateSite
       summary: Update a Site name
@@ -670,12 +624,12 @@ paths:
           description: Room is retired.
           content:
             application/problem+json:
-              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/Problem }
+              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/ErrorResponse }
         '412':
           description: If-Match does not match the current Room layout revision.
           content:
             application/problem+json:
-              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/Problem }
+              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/ErrorResponse }
         '428': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '422': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
     delete:
@@ -699,7 +653,7 @@ paths:
           description: Room has a placed Rack or a concurrent layout change prevented retirement.
           content:
             application/problem+json:
-              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/Problem }
+              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/ErrorResponse }
 
   /api/v1/asset-topology/rooms/{room_id}/purge:
     parameters:
@@ -731,6 +685,23 @@ paths:
       x-required-role: IT_ADMIN
       responses:
         '204': { description: Room restored; no response body. }
+        '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '409': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+
+  /api/v1/asset-topology/rooms/{room_id}/purge:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    delete:
+      operationId: purgeRoom
+      summary: Permanently delete an unoccupied Room
+      description: Permanently deletes the Room while retaining rack-location history and Audit Facts. Purge is rejected while an active Rack placement remains; child records are never cascaded.
+      security: [{ HumanAccessToken: [] }]
+      x-required-permissions: [asset:manage]
+      x-required-role: IT_ADMIN
+      responses:
+        '204': { description: Room permanently deleted; no response body. }
         '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
@@ -792,7 +763,8 @@ paths:
               schema: { type: string }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/RackLayoutMutationEnvelope' }
+              schema:
+                { $ref: '#/components/schemas/RackLayoutMutationEnvelope' }
         '400': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
@@ -801,12 +773,12 @@ paths:
           description: The Room is retired.
           content:
             application/problem+json:
-              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/Problem }
+              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/ErrorResponse }
         '412':
           description: If-Match does not match the current Room layout revision.
           content:
             application/problem+json:
-              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/Problem }
+              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/ErrorResponse }
         '428': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '422': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
 
@@ -859,6 +831,7 @@ paths:
         '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+
     patch:
       operationId: updateRack
       summary: Update Rack name or capacity
@@ -987,26 +960,26 @@ paths:
               schema: { type: string }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/RackLayoutMutationEnvelope' }
+              schema:
+                { $ref: '#/components/schemas/RackLayoutMutationEnvelope' }
         '400': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
-        '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '409':
           description: The destination Room is retired.
           content:
             application/problem+json:
-              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/Problem }
+              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/ErrorResponse }
         '412':
           description: If-Match or If-Match-Source does not match the corresponding current Room layout revision.
           content:
             application/problem+json:
-              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/Problem }
+              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/ErrorResponse }
         '428':
           description: Destination If-Match is required; If-Match-Source is additionally required for a cross-Room move of an already placed Rack.
           content:
             application/problem+json:
-              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/Problem }
+              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/ErrorResponse }
         '422': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
     delete:
       operationId: unplaceRack
@@ -1031,7 +1004,8 @@ paths:
               schema: { type: string }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/RackLayoutMutationEnvelope' }
+              schema:
+                { $ref: '#/components/schemas/RackLayoutMutationEnvelope' }
         '400': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
@@ -1040,7 +1014,7 @@ paths:
           description: If-Match does not match the current Room layout revision.
           content:
             application/problem+json:
-              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/Problem }
+              schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/ErrorResponse }
         '428': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
 
   /api/v1/asset-topology/racks/{rack_id}/locations:
@@ -1220,6 +1194,110 @@ paths:
         '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
 
+  /api/v1/asset-graph:
+    get:
+      operationId: getAssetGraph
+      summary: Export full Asset Graph snapshot (nodes, edges, graph_version)
+      security: [{ HumanAccessToken: [] }]
+      x-required-permissions: [asset:read]
+      parameters:
+        - name: site_id
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: Deterministic Asset Graph snapshot.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssetGraphSnapshotEnvelope' }
+        '400': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+
+  /api/v1/asset-graph/assets/{asset_ref}/blast-radius:
+    parameters:
+      - name: asset_ref
+        in: path
+        required: true
+        description: Node reference (e.g. asset:pdu-rack-a1)
+        schema:
+          type: string
+          minLength: 3
+          maxLength: 256
+          pattern: '^(site|room|rack|asset|workload):[A-Za-z0-9._:-]+$'
+    get:
+      operationId: getAssetGraphBlastRadius
+      summary: Compute downstream blast radius for a graph node
+      security: [{ HumanAccessToken: [] }]
+      x-required-permissions: [asset:read]
+      parameters:
+        - name: depth
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 6, default: 2 }
+      responses:
+        '200':
+          description: Impacted nodes within BFS depth.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BlastRadiusEnvelope' }
+        '400': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+
+  /api/v1/asset-graph/relations:
+    post:
+      operationId: createAssetGraphRelation
+      summary: Create an explicit dependency edge in the Asset Graph
+      security: [{ HumanAccessToken: [] }]
+      x-required-permissions: [asset:manage]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key for relation creation
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateGraphRelationRequest' }
+      responses:
+        '201':
+          description: Explicit relation created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GraphRelationEnvelope' }
+        '400': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '409': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+
+  /api/v1/asset-graph/relations/{relation_id}:
+    parameters:
+      - name: relation_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 128 }
+    delete:
+      operationId: deleteAssetGraphRelation
+      summary: Delete an explicit dependency edge from the Asset Graph
+      security: [{ HumanAccessToken: [] }]
+      x-required-permissions: [asset:manage]
+      responses:
+        '200':
+          description: Explicit relation deleted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeleteGraphRelationEnvelope' }
+        '400': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+
 components:
   securitySchemes:
     HumanAccessToken:
@@ -1251,24 +1329,7 @@ components:
         type: string
         minLength: 1
         maxLength: 128
-    NodeLifecycleOperation:
-      type: object
-      required: [operation_id, node_id, action, stage, created_at, updated_at]
-      properties:
-        operation_id: { type: string }
-        node_id: { type: string }
-        action: { type: string, enum: [RETIRE, UNRETIRE, UNMAP, ENTER_MAINTENANCE, EXIT_MAINTENANCE] }
-        stage: { type: string, enum: [GATE_CLOSE_PENDING, CORE_CHANGE_PENDING, COMMIT_PENDING_GATE_FINALIZE, ABORT_PENDING_GATE_RESTORE, COMPLETE] }
-        error_code: { type: string }
-        created_at: { type: string, format: date-time }
-        updated_at: { type: string, format: date-time }
-    AssetModel:
-      type: object
-      required: [id, asset_type, name]
-      properties:
-        id: { type: string }
-        asset_type: { type: string, enum: [NODE] }
-        name: { type: string }
+  schemas:
     Asset:
       type: object
       required:
@@ -1279,27 +1340,30 @@ components:
           model_id,
           manufacturer_serial_number,
           lifecycle_state,
+          agent_id,
           current_placement,
         ]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
-        asset_type: { type: string, enum: [NODE] }
+        asset_type: { type: string, enum: [NODE, PDU, COOLING] }
         model_id: { type: [string, 'null'] }
         manufacturer_serial_number: { type: [string, 'null'] }
         lifecycle_state: { type: string, enum: [ACTIVE, MAINTENANCE, RETIRED] }
+        agent_id: { type: [string, 'null'], format: uuid }
         current_placement:
           oneOf:
             - $ref: '#/components/schemas/CurrentAssetPlacement'
             - type: 'null'
     AssetReference:
       type: object
-      required: [id, name, asset_type, lifecycle_state, current_placement]
+      required: [id, name, asset_type, lifecycle_state, agent_id, current_placement]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
-        asset_type: { type: string, enum: [NODE] }
+        asset_type: { type: string, enum: [NODE, PDU, COOLING] }
         lifecycle_state: { type: string, enum: [ACTIVE, MAINTENANCE, RETIRED] }
+        agent_id: { type: [string, 'null'], format: uuid }
         current_placement:
           oneOf:
             - $ref: '#/components/schemas/CurrentAssetPlacement'
@@ -1310,7 +1374,7 @@ components:
       required: [name, asset_type]
       properties:
         name: { type: string, minLength: 1, maxLength: 128 }
-        asset_type: { type: string, enum: [NODE] }
+        asset_type: { type: string, enum: [NODE, PDU, COOLING] }
         model_id: { type: string, minLength: 1, maxLength: 128 }
         manufacturer_serial_number:
           {
@@ -1324,15 +1388,20 @@ components:
       minProperties: 1
       properties:
         name: { type: string, minLength: 1, maxLength: 128 }
-        model_id: { type: string, minLength: 1, maxLength: 128, nullable: true }
+        model_id: { type: [string, 'null'], minLength: 1, maxLength: 128 }
         manufacturer_serial_number:
           {
-            type: string,
+            type: [string, 'null'],
             maxLength: 128,
-            nullable: true,
             description: Blank values clear the serial number.,
           }
-  schemas:
+    AssetModel:
+      type: object
+      required: [id, asset_type, name]
+      properties:
+        id: { type: string }
+        asset_type: { type: string, enum: [NODE, PDU, COOLING] }
+        name: { type: string }
     CurrentAssetPlacement:
       type: object
       required: [rack_id, u_position]
@@ -1403,7 +1472,11 @@ components:
         name: { type: string, minLength: 1, maxLength: 128 }
         u_capacity: { type: integer, minimum: 1 }
         status: { type: string, enum: [ACTIVE, RETIRED] }
-        location_label: { type: [string, 'null'], description: Derived from the current location coordinates; null when unplaced. }
+        location_label:
+          {
+            type: [string, 'null'],
+            description: Derived from the current location coordinates; null when unplaced.,
+          }
         current_location:
           {
             oneOf:
@@ -1445,7 +1518,19 @@ components:
           items: { $ref: '#/components/schemas/RackLocationHistoryEntry' }
     RoomMapResponse:
       type: object
-      required: [id, status, width_mm, depth_mm, grid_snap_mm, grid, layout_revision, walkway_cells, capacity, racks]
+      required:
+        [
+          id,
+          status,
+          width_mm,
+          depth_mm,
+          grid_snap_mm,
+          grid,
+          layout_revision,
+          walkway_cells,
+          capacity,
+          racks,
+        ]
       properties:
         id: { type: string }
         status: { type: string, enum: [ACTIVE, RETIRED] }
@@ -1459,13 +1544,24 @@ components:
             columns: { type: integer, minimum: 0 }
             rows: { type: integer, minimum: 0 }
             origin: { type: string, enum: [lower-left] }
-        layout_revision: { type: integer, minimum: 0, description: Server-managed revision. The server increments this after a successful layout change and returns it for the client's next request. }
+        layout_revision:
+          {
+            type: integer,
+            minimum: 0,
+            description: Server-managed revision. The server increments this after a successful layout change and returns it for the client's next request.,
+          }
         walkway_cells:
           type: array
           items: { $ref: '#/components/schemas/RoomMapCell' }
         capacity:
           type: object
-          required: [total_cells, rack_capacity_cells, active_rack_count, free_rack_cells]
+          required:
+            [
+              total_cells,
+              rack_capacity_cells,
+              active_rack_count,
+              free_rack_cells,
+            ]
           properties:
             total_cells: { type: integer, minimum: 0 }
             rack_capacity_cells: { type: integer, minimum: 0 }
@@ -1482,7 +1578,8 @@ components:
         row: { type: integer, minimum: 0 }
     RoomMapRack:
       type: object
-      required: [rack_id, name, column, row, rotation, u_capacity, location_label]
+      required:
+        [rack_id, name, column, row, rotation, u_capacity, location_label]
       properties:
         rack_id: { type: string }
         name: { type: string, minLength: 1, maxLength: 128 }
@@ -1504,7 +1601,12 @@ components:
                 required: [room_id, revision]
                 properties:
                   room_id: { type: string }
-                  revision: { type: integer, minimum: 0, description: Server-managed revision after the Rack layout change. Clients use this returned value as-is in the next request. }
+                  revision:
+                    {
+                      type: integer,
+                      minimum: 0,
+                      description: Server-managed revision after the Rack layout change. Clients use this returned value as-is in the next request.,
+                    }
     Meta:
       type: object
       properties:
@@ -1524,24 +1626,6 @@ components:
           type: array
           items: {}
         meta: { $ref: '#/components/schemas/Meta' }
-    NodeLifecycleOperationsResponse:
-      allOf:
-        - $ref: '#/components/schemas/SingleResponse'
-        - type: object
-          properties:
-            data:
-              type: object
-              required: [items]
-              properties:
-                items:
-                  type: array
-                  items: { $ref: '#/components/schemas/NodeLifecycleOperation' }
-    NodeLifecycleOperationResponse:
-      allOf:
-        - $ref: '#/components/schemas/SingleResponse'
-        - type: object
-          properties:
-            data: { $ref: '#/components/schemas/NodeLifecycleOperation' }
     RackEnvelope:
       allOf:
         - $ref: '#/components/schemas/SingleResponse'
@@ -1614,7 +1698,18 @@ components:
         data_center_id: { type: string }
     Room:
       type: object
-      required: [id, name, site_id, status, width_mm, depth_mm, grid_snap_mm, layout_revision, walkway_cells]
+      required:
+        [
+          id,
+          name,
+          site_id,
+          status,
+          width_mm,
+          depth_mm,
+          grid_snap_mm,
+          layout_revision,
+          walkway_cells,
+        ]
       properties:
         id: { type: string, format: uuid }
         name: { type: string, minLength: 1, maxLength: 128 }
@@ -1623,7 +1718,12 @@ components:
         width_mm: { type: integer, minimum: 1 }
         depth_mm: { type: integer, minimum: 1 }
         grid_snap_mm: { type: integer, minimum: 1 }
-        layout_revision: { type: integer, minimum: 0, description: Server-managed revision. The server increments this after a successful layout change and returns it for the client's next request. }
+        layout_revision:
+          {
+            type: integer,
+            minimum: 0,
+            description: Server-managed revision. The server increments this after a successful layout change and returns it for the client's next request.,
+          }
         walkway_cells:
           type: array
           items: { $ref: '#/components/schemas/RoomMapCell' }
@@ -1710,6 +1810,14 @@ components:
         - type: object
           properties:
             data: { $ref: '#/components/schemas/AssetReference' }
+    AssetModelListResponse:
+      allOf:
+        - $ref: '#/components/schemas/ListResponse'
+        - type: object
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/AssetModel' }
     AssetPlacementResponse:
       allOf:
         - $ref: '#/components/schemas/SingleResponse'
@@ -1751,3 +1859,118 @@ components:
           maxItems: 100
           items: { type: string, minLength: 1, maxLength: 128 }
       description: At least one target ID is required and the combined total cannot exceed 100.
+    AssetGraphNode:
+      type: object
+      required: [ref, kind, id, name, status, asset_type, labels]
+      properties:
+        ref: { type: string }
+        kind: { type: string, enum: [site, room, rack, asset, workload] }
+        id: { type: string }
+        name: { type: string }
+        status: { type: string }
+        asset_type: { type: [string, 'null'] }
+        labels:
+          type: object
+          additionalProperties: { type: string }
+    AssetGraphEdge:
+      type: object
+      required: [id, kind, src_ref, dst_ref, weight, source]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [contains, runs_on, depends_on, powered_by, cooled_by] }
+        src_ref: { type: string }
+        dst_ref: { type: string }
+        weight: { type: number }
+        source: { type: string, enum: [derived, explicit] }
+    AssetGraphSnapshot:
+      type: object
+      required: [graph_version, generated_at, node_count, edge_count, nodes, edges]
+      properties:
+        graph_version: { type: string }
+        generated_at: { type: string, format: date-time }
+        node_count: { type: integer, minimum: 0 }
+        edge_count: { type: integer, minimum: 0 }
+        nodes:
+          type: array
+          items: { $ref: '#/components/schemas/AssetGraphNode' }
+        edges:
+          type: array
+          items: { $ref: '#/components/schemas/AssetGraphEdge' }
+    AssetGraphSnapshotEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/SingleResponse'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/AssetGraphSnapshot' }
+    BlastRadiusImpact:
+      type: object
+      required: [asset_ref, kind, name, distance, path_edge_kinds]
+      properties:
+        asset_ref: { type: string }
+        kind: { type: string, enum: [site, room, rack, asset, workload] }
+        name: { type: string }
+        distance: { type: integer, minimum: 1 }
+        path_edge_kinds:
+          type: array
+          items: { type: string, enum: [contains, runs_on, depends_on, powered_by, cooled_by] }
+    BlastRadiusResult:
+      type: object
+      required: [root_asset_ref, graph_version, max_depth, impacted]
+      properties:
+        root_asset_ref: { type: string }
+        graph_version: { type: string }
+        max_depth: { type: integer, minimum: 1, maximum: 6 }
+        impacted:
+          type: array
+          items: { $ref: '#/components/schemas/BlastRadiusImpact' }
+    BlastRadiusEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/SingleResponse'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/BlastRadiusResult' }
+    CreateGraphRelationRequest:
+      type: object
+      additionalProperties: false
+      required: [src_asset_ref, dst_asset_ref, kind]
+      properties:
+        src_asset_ref:
+          type: string
+          minLength: 3
+          maxLength: 256
+          pattern: '^(site|room|rack|asset|workload):[A-Za-z0-9._:-]+$'
+        dst_asset_ref:
+          type: string
+          minLength: 3
+          maxLength: 256
+          pattern: '^(site|room|rack|asset|workload):[A-Za-z0-9._:-]+$'
+        kind: { type: string, enum: [depends_on, powered_by, cooled_by] }
+        weight: { type: number, minimum: 0.01, maximum: 100, default: 1.0 }
+    GraphRelation:
+      type: object
+      required: [id, src_asset_ref, dst_asset_ref, kind, weight, created_at]
+      properties:
+        id: { type: string }
+        src_asset_ref: { type: string }
+        dst_asset_ref: { type: string }
+        kind: { type: string, enum: [depends_on, powered_by, cooled_by] }
+        weight: { type: number }
+        created_at: { type: string, format: date-time }
+    GraphRelationEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/SingleResponse'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/GraphRelation' }
+    DeleteGraphRelationResult:
+      type: object
+      required: [deleted, id]
+      properties:
+        deleted: { type: boolean, const: true }
+        id: { type: string }
+    DeleteGraphRelationEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/SingleResponse'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/DeleteGraphRelationResult' }
