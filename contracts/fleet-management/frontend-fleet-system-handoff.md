@@ -139,11 +139,22 @@ stateDiagram-v2
 
 ### 3.1 Bootstrap, Onboarding, Invitations & Asset Associations
 
-1. **Public Bootstrap (`security: []`):**
-   - `GET /api/v1/fleet/bootstrap/ca/fleet.crt` (`application/x-pem-file`)
-   - `GET /api/v1/fleet/bootstrap/ca/ingress.crt` (`application/x-pem-file`)
-   - `GET /api/v1/fleet/bootstrap/install.ps1` (`text/plain`)
-   - `GET /api/v1/fleet/bootstrap/install.sh` (`text/x-shellscript`)
+1. **Public Bootstrap (`security: []`, raw text/PEM — not wrapped in `{ data, meta }`):**
+   - `GET /api/v1/fleet/bootstrap/ca/fleet.crt` (`application/x-pem-file; charset=utf-8`, `Cache-Control: public, max-age=3600`) — returns public Fleet Root CA PEM (`404` if missing, `503` if invalid).
+   - `GET /api/v1/fleet/bootstrap/ca/ingress.crt` (`application/x-pem-file; charset=utf-8`, `Cache-Control: public, max-age=3600`) — returns public OTLP Ingress Root CA PEM (`404` / `503`).
+   - `GET /api/v1/fleet/bootstrap/install.ps1` (`text/plain; charset=utf-8`, `Cache-Control: no-store`) — renders Windows PowerShell installer (`503` if bootstrap endpoints are unconfigured).
+   - `GET /api/v1/fleet/bootstrap/install.sh` (`text/x-shellscript; charset=utf-8`, `Cache-Control: no-store`) — renders Linux Bash installer (`503` if unconfigured).
+   - **Frontend Copy-Paste Integration:** After `POST /api/v1/fleet/invitations` returns `invitation_token`, Frontend may display one-liner commands passing the secret strictly via `AR_IMMS_FLEET_INVITATION_TOKEN` env var (never as a URL query parameter):
+     - Windows (Admin PowerShell):
+       ```powershell
+       $env:AR_IMMS_FLEET_INVITATION_TOKEN = "<invitation_token>"
+       irm https://<core-host>/api/v1/fleet/bootstrap/install.ps1 | iex
+       ```
+     - Linux (root / `sudo -E`):
+       ```bash
+       export AR_IMMS_FLEET_INVITATION_TOKEN="<invitation_token>"
+       curl -fsSL https://<core-host>/api/v1/fleet/bootstrap/install.sh | sudo -E bash
+       ```
 2. **`POST /api/v1/fleet/invitations`** (`fleet:rollout:execute`, header `Idempotency-Key`, sets `Cache-Control: no-store`)
    - Request: `{ "node_id": "<uuid>", "target_agent_id"?: "<uuid>" }`
    - Response (`201 Created`): `{ "invitation_id": "<str>", "node_id": "<uuid>", "status": "PENDING", "expires_at"?: "<iso8601>", "invitation_token"?: "<secret>" }`
