@@ -234,6 +234,7 @@ components:
         schema_version: { type: integer, const: 1 }
         active: { type: boolean }
         agent_id: { type: string, format: uuid }
+        node_id: { type: string }
         credential_id: { type: string }
         scope: { const: otlp.write }
         expires_at: { type: string, format: date-time }

@@ -655,23 +655,6 @@ paths:
             application/problem+json:
               schema: { $ref: ./core-api-baseline.openapi.yaml#/components/schemas/ErrorResponse }
 
-  /api/v1/asset-topology/rooms/{room_id}/purge:
-    parameters:
-      - $ref: '#/components/parameters/RoomId'
-    delete:
-      operationId: purgeRoom
-      summary: Permanently delete an unoccupied Room
-      description: Permanently deletes the Room while retaining rack-location history and Audit Facts. Purge is rejected while an active Rack placement remains; child records are never cascaded.
-      security: [{ HumanAccessToken: [] }]
-      x-required-permissions: [asset:manage]
-      x-required-role: IT_ADMIN
-      responses:
-        '204': { description: Room permanently deleted; no response body. }
-        '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
-        '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
-        '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
-        '409': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
-
   /api/v1/asset-topology/rooms/{room_id}/unretire:
     parameters:
       - $ref: '#/components/parameters/RoomId'
@@ -1038,6 +1021,7 @@ paths:
                 { $ref: '#/components/schemas/RackLocationHistoryEnvelope' }
         '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
 
   /api/v1/asset-topology/assets/{asset_id}/qr:
     parameters:
