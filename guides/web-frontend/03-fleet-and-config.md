@@ -124,7 +124,7 @@ stateDiagram-v2
 | Public Bootstrap (`GET /fleet/bootstrap/*`) | Public (`security: []`) |
 | All Fleet read endpoints (`agents*`, `asset-associations*`, `operations/:id`, `revisions*`, `catalog`, `templates`, `assignment`, `deployments*`, `policies*`, `diagnostics`, `runtime`, `compatibility-check`, `audit-events`) | `fleet:read` |
 | Invitations (`POST /fleet/invitations`, `DELETE /fleet/invitations/:invitationId`), Single/Bulk Rollout & Manual Lock | `fleet:rollout:execute` |
-| Configuration writes (`revisions`, `revisions/validate`, `templates/:id/instantiate`, `composer/compile`) | `fleet:config:write` |
+| Configuration writes (`revisions`, `revisions/validate`, `templates/instantiate-bundle`, `templates/:id/instantiate`, `composer/compile`) | `fleet:config:write` |
 | Policy writes (`POST /policies`, `PATCH /policies/:id`, `DELETE /policies/:id`) | `fleet:policy:write` |
 | Day-2 Ops & Manual Unlink (`snapshots`, `preview`, `restart`, `asset-associations/:id/unlink`) | `fleet:ops:execute` |
 | Asset reads (`asset-topology/*`, `asset-graph*`) | `asset:read` |
@@ -208,13 +208,14 @@ stateDiagram-v2
 
 ### 3.3 Catalog, Templates, Composer, SecretGuard & Revisions
 
-1. **`GET /api/v1/fleet/catalog/components`** (`fleet:read`), query `kind?`
-2. **`GET /api/v1/fleet/templates`** (`fleet:read`), query `cursor?`, `limit?` (1..100)
-3. **`POST /api/v1/fleet/templates/:templateId/instantiate`** (`fleet:config:write`) → `{ "draft_json", "raw_yaml_preview", "required_components" }`
-4. **`POST /api/v1/fleet/composer/compile`** (`fleet:config:write`): `dry_run: true` → `200 OK`, `dry_run: false` → `201 Created` (`two_way_sync: true` → `501 TWO_WAY_SYNC_DEFERRED`; plaintext secret outside `${env:...}` → `409`).
-5. **`POST /api/v1/fleet/revisions`** (`fleet:config:write`) → `201 Created` (`RevisionView` + `deduplicated`)
-6. **`POST /api/v1/fleet/revisions/validate`** (`fleet:config:write`) → `200 OK`
-7. **`GET /api/v1/fleet/revisions`** (`fleet:read`) & **`GET /api/v1/fleet/revisions/:revisionId`** (`fleet:read`)
+1. **`GET /api/v1/fleet/catalog/components`** (`fleet:read`), query `kind?` — items include optional `platforms?: ("linux" | "windows")[]`.
+2. **`GET /api/v1/fleet/templates`** (`fleet:read`), query `cursor?`, `limit?` (1..100) — items include optional `stack?: "redis" | "postgresql" | "docker" | "host" | "application"`, `signal?: "metrics" | "logs" | "traces"`, and `platforms?: ("linux" | "windows")[]`.
+3. **`POST /api/v1/fleet/templates/instantiate-bundle`** (`fleet:config:write`) — Request `{ "items": [{ "template_id", "params"?: {} }], "inherit_live"?: false }` (1..10 items) → `{ "draft_json", "raw_yaml_preview", "required_components", "referenced_env_vars" }` (`400 TEMPLATE_BUNDLE_CONFLICT` on conflicting shared component configs).
+4. **`POST /api/v1/fleet/templates/:templateId/instantiate`** (`fleet:config:write`) → `{ "draft_json", "raw_yaml_preview", "required_components", "referenced_env_vars" }`.
+5. **`POST /api/v1/fleet/composer/compile`** (`fleet:config:write`): `dry_run: true` → `200 OK` (`{ valid, raw_yaml, required_components, referenced_env_vars, diagnostics }`), `dry_run: false` → `201 Created` (`RevisionView` + `valid`, `diagnostics`, `deduplicated`, `referenced_env_vars`) (`two_way_sync: true` → `501 TWO_WAY_SYNC_DEFERRED`; plaintext secret outside `${env:...}` → `409`).
+6. **`POST /api/v1/fleet/revisions`** (`fleet:config:write`) → `201 Created` (`RevisionView` + `deduplicated`, including `referenced_env_vars`)
+7. **`POST /api/v1/fleet/revisions/validate`** (`fleet:config:write`) → `200 OK`
+8. **`GET /api/v1/fleet/revisions`** (`fleet:read`) & **`GET /api/v1/fleet/revisions/:revisionId`** (`fleet:read`, includes `referenced_env_vars` excluding `AR_IMMS_*` and `OTEL_GATEWAY_ENDPOINT`)
 
 ---
 
