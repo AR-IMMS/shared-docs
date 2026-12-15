@@ -1064,6 +1064,13 @@ paths:
                             json_schema: {}
                             supervisor_managed:
                               type: boolean
+                            platforms:
+                              type: array
+                              items:
+                                type: string
+                                enum:
+                                  - linux
+                                  - windows
                   meta:
                     $ref: '#/components/schemas/Meta'
         '400':
@@ -1123,6 +1130,27 @@ paths:
                           type: array
                           items:
                             $ref: '#/components/schemas/ComponentRef'
+                        stack:
+                          type: string
+                          enum:
+                            - redis
+                            - postgresql
+                            - docker
+                            - host
+                            - application
+                        signal:
+                          type: string
+                          enum:
+                            - metrics
+                            - logs
+                            - traces
+                        platforms:
+                          type: array
+                          items:
+                            type: string
+                            enum:
+                              - linux
+                              - windows
                   meta:
                     $ref: '#/components/schemas/Meta'
                   pagination:
@@ -1132,6 +1160,94 @@ paths:
         '401':
           $ref: '#/components/responses/Problem'
         '403':
+          $ref: '#/components/responses/Problem'
+        '502':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+      security:
+        - HumanAccessToken: []
+  /api/v1/fleet/templates/instantiate-bundle:
+    post:
+      tags:
+        - Catalog & Templates
+      operationId: instantiateFleetTemplateBundle
+      summary: Instantiate and deterministically merge multiple template fragments
+      x-required-permissions:
+        - fleet:config:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - items
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - template_id
+                    properties:
+                      template_id:
+                        type: string
+                        minLength: 1
+                        maxLength: 128
+                      params:
+                        type: object
+                        additionalProperties: true
+                        default: {}
+                inherit_live:
+                  type: boolean
+      responses:
+        '200':
+          description: Merged template bundle draft and YAML preview.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - meta
+                properties:
+                  data:
+                    type: object
+                    required:
+                      - draft_json
+                      - raw_yaml_preview
+                      - required_components
+                      - referenced_env_vars
+                    properties:
+                      draft_json: {}
+                      raw_yaml_preview:
+                        type: string
+                      required_components:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/ComponentRef'
+                      referenced_env_vars:
+                        type: array
+                        items:
+                          type: string
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '501':
           $ref: '#/components/responses/Problem'
         '502':
           $ref: '#/components/responses/Problem'
@@ -1186,6 +1302,7 @@ paths:
                       - draft_json
                       - raw_yaml_preview
                       - required_components
+                      - referenced_env_vars
                     properties:
                       draft_json: {}
                       raw_yaml_preview:
@@ -1194,6 +1311,10 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/ComponentRef'
+                      referenced_env_vars:
+                        type: array
+                        items:
+                          type: string
                   meta:
                     $ref: '#/components/schemas/Meta'
         '400':
@@ -1261,6 +1382,7 @@ paths:
                       - valid
                       - raw_yaml
                       - required_components
+                      - referenced_env_vars
                       - diagnostics
                     properties:
                       valid:
@@ -1271,6 +1393,10 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/ComponentRef'
+                      referenced_env_vars:
+                        type: array
+                        items:
+                          type: string
                       diagnostics:
                         type: array
                         items:
@@ -1295,6 +1421,7 @@ paths:
                           - valid
                           - diagnostics
                           - deduplicated
+                          - referenced_env_vars
                         properties:
                           valid:
                             type: boolean
@@ -1304,6 +1431,10 @@ paths:
                               type: string
                           deduplicated:
                             type: boolean
+                          referenced_env_vars:
+                            type: array
+                            items:
+                              type: string
                   meta:
                     $ref: '#/components/schemas/Meta'
         '400':
@@ -2986,6 +3117,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ComponentRef'
+        referenced_env_vars:
+          type: array
+          items:
+            type: string
         source:
           type: string
           enum:
