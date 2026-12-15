@@ -1,0 +1,85 @@
+# Fleet Management Operational Runbook
+
+Operational guide for deploying, configuring, rotating secrets, and troubleshooting **AR-IMMS Fleet Management** (`core-backend`, `fleet-manager`, `otlp-ingress`, and `telemetry-agent`).
+
+---
+
+## 1. Service & Port Map (Local / Standard Topology)
+
+| Component | Purpose | Local Port(s) | Trust / Auth |
+|---|---|---|---|
+| `core-backend` | Human REST API (`/api/v1/fleet/*`), RBAC, Restate workflows | `18080` (HTTP), `9080` (Restate) | JWT Bearer + `fleet:*` permissions |
+| `fleet-manager` | Identity, OpAMP server, Config Validator, Rollout, Operations | `28081` (HTTPS), `28082` (OpAMP WSS), `18083` (gRPC mTLS) | mTLS (`CORE_CLIENT_CN`, `INGRESS_CLIENT_CN`) + OpAMP Bearer + 16B UID |
+| `otlp-ingress` | Authenticated OTLP/HTTP ingress | `14319` (TLS) | Bearer token introspected via `fleet-manager` |
+| `telemetry-agent` | `agentctl` + `opampsupervisor` + `otelcol` | Host-local status/health ports | `collector.env` strict ACL + supervisor token |
+
+---
+
+## 2. Standard Operator Workflows
+
+### 2.1 Configure Per-Host Secrets (`collector.env`)
+Use `agentctl env` on each target host so a single Fleet Revision can be shared across hosts with different credentials (e.g., `REDIS_PASSWORD`, `POSTGRES_PASSWORD`):
+
+```powershell
+# Linux / macOS
+printf '%s\n' '<secret-value>' | agentctl env set REDIS_PASSWORD
+printf '%s\n' '127.0.0.1:6379' | agentctl env set REDIS_ENDPOINT
+
+# Windows (PowerShell)
+'<secret-value>' | agentctl env set REDIS_PASSWORD
+'127.0.0.1:6379' | agentctl env set REDIS_ENDPOINT
+
+# Verify registered variable names (values are never printed)
+agentctl env list --json
+```
+
+> **Auto-reload:** Running `agentctl env set` or `unset` triggers `watchSupervisorCredential` (5s poll) to reload `opampsupervisor` automatically without restarting the host service.
+
+### 2.2 Compose, Validate, and Persist a Stack Revision
+1. Fetch templates: `GET /api/v1/fleet/templates?limit=100` (group by `stack`, filter by target `platforms`).
+2. Merge selected signals: `POST /api/v1/fleet/templates/instantiate-bundle` with `{ items: [{ template_id, params }] }`. Use `${env:VAR}` syntax for all secrets and host-specific endpoints.
+3. Dry-run validate: `POST /api/v1/fleet/composer/compile` with `{ composer_json, dry_run: true }`.
+4. Check target host modules: `POST /api/v1/fleet/agents/:agentId/compatibility-check` with `{ required_components }`.
+5. Persist immutable Revision: `POST /api/v1/fleet/composer/compile` with `{ composer_json, dry_run: false, description }`. Inspect `data.referenced_env_vars` to confirm which variables every target host must define in `collector.env`.
+
+### 2.3 Rollout via Policy vs Bulk Deployment
+- **Policy (tag-based continuous convergence):** `POST /api/v1/fleet/policies` with `{ name, selector: { stack: "redis" }, desired_revision_id, enabled: true }`. Note: agents with an active manual assignment lock will not be overwritten by Policy until `DELETE /api/v1/fleet/agents/:agentId/assignment/manual-lock` is called.
+- **Bulk Deployment (explicit snapshot):** `POST /api/v1/fleet/deployments` with `{ revision_id, target_agent_ids, force_override: true }` and an `Idempotency-Key` header.
+
+### 2.4 Zero-Revision Secret Rotation
+To rotate a database/Redis password on one host:
+1. Run `agentctl env set REDIS_PASSWORD` on that host with the new password.
+2. Wait up to **5–10 seconds** for `watchSupervisorCredential` to reload `opampsupervisor`.
+3. Confirm telemetry continues arriving in Prometheus/Grafana without creating a new Fleet Revision.
+
+---
+
+## 3. Troubleshooting Playbook
+
+| Symptom / Error | Root Cause | Resolution |
+|---|---|---|
+| `HTTP 409 SECRET_LITERAL_REJECTED` on compile/create | Plaintext secret or `${env:VAR:-default}` fallback detected by `SecretGuard` | Replace with bare `${env:VAR}` reference and provision `VAR` via `agentctl env set VAR` on target hosts |
+| `HTTP 400 TEMPLATE_BUNDLE_CONFLICT` on `instantiate-bundle` | Two selected templates define the same shared extension/processor/exporter with different configs | Align shared component parameters or compile via Composer JSON directly |
+| `MISSING_COMPONENTS` on `compatibility-check` | Target agent's collector binary lacks a required receiver/processor/exporter | Upgrade collector binary or remove unsupported component |
+| Cross-OS validation warning (`journald` / `windowseventlog`) | Validator runs on Linux (`fleet-manager` container) while targeting Windows or vice versa | Expected informational diagnostic when valid components exist; full validation runs on target host |
+| Collector log shows `NOAUTH` / `WRONGPASS` / auth failure | Missing or stale `${env:REDIS_PASSWORD}` / `${env:POSTGRES_PASSWORD}` in host `collector.env` | Run `agentctl env list` on the host, set the missing variable with `agentctl env set`, wait ~5s for reload |
+| `agentctl env` or agent startup fails mentioning `collector.env` ACL/permissions | File permissions on `<data_dir>/credentials/collector.env` were widened (e.g., `0644` or Windows `Users:(R)`) | Remove group/world/Users ACEs (`chmod 600` on Linux; `icacls ... /inheritance:r /grant:r ...` on Windows) or recreate via `agentctl env set` |
+| Log warning `reserved variable ignored: OTEL_GATEWAY_ENDPOINT` (or `AR_IMMS_*`) | Reserved system env var was placed in `collector.env` | Remove it with `agentctl env unset <NAME>`; agent system configuration remains protected |
+
+---
+
+## 4. Health & Verification Commands
+
+```powershell
+# Control Plane readiness
+Invoke-RestMethod http://127.0.0.1:18080/health/ready
+Invoke-RestMethod http://127.0.0.1:13000/api/health
+
+# Fleet-manager unit + real otelcol template validation
+$env:GOTOOLCHAIN = 'go1.26.12'
+$env:FLEET_TEST_OTELCOL_BIN = '<path-to-otelcol>'
+go test -p 1 -count=1 ./internal/contexts/configuration/...
+
+# Full end-to-end live UAT-01..UAT-16 (requires Docker + opampsupervisor)
+python fleet-manager/tests/e2e/run_stack_builder_uat.py --supervisor-bin '<path-to-opampsupervisor>'
+```

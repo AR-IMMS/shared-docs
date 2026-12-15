@@ -44,6 +44,7 @@ Read the guides in order (`00` → `04`), and generate TypeScript clients **only
 | Agent & Ingress HTTP | [`fleet-agent-http-v1.openapi.yaml`](contracts/internal/fleet-agent-http-v1.openapi.yaml) | Agent enrollment exchange, OTLP credential introspection (`node_id` + `agent_id`) |
 | OpAMP & AI SRE Schemas | [OpAMP Contract](contracts/internal/opamp/README.md), [AI SRE Readonly Toolset](contracts/internal/ai-sre/readonly-toolset-v1.schema.json) | OpAMP protocol profile and AI SRE toolset JSON Schema |
 | Verification Matrix | [Fleet Verification Matrix](integration/fleet-management/verification-matrix.md) | Cross-repo integration checks and invariants |
+| Fleet Handoff & Runbook | [Stack Builder & Secret Injection Handoff](integration/fleet-management/handoff-stack-builder-and-secrets.md), [Fleet Operational Runbook](integration/fleet-management/runbook.md) | Merged baseline, API/agent contracts, day-2 operations, and troubleshooting |
 
 ---
 
