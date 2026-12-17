@@ -30,7 +30,7 @@ flowchart LR
 
 Conceptual industry benchmarks (for domain workflow clarity only):
 - **Configuration & Revision Pipeline (cf. Bindplane OP):** Revisions are immutable, content-addressed by SHA-256 of LF-normalized OTel YAML, and validated offline against an embedded `ar-imms-otelcol` binary + SecretGuard before rollout.
-- **Policy Precedence & Selector Targeting (cf. Grafana Fleet Management):** Exact-match attribute Policies (`os`, `env`, host tags) continuously converge matching agents unless overridden by an explicit `MANUAL` lock, with deterministic tie-breaking and `overridden_warnings[]`.
+- **Policy Precedence & Selector Targeting (cf. Grafana Fleet Management):** Policies match agents via exact-match selectors and/or CEL expressions (`selector_cel`), continuously converging matching agents unless overridden by an explicit `MANUAL` lock, ordered by `Priority DESC > Specificity DESC > UpdatedAt DESC > PolicyID ASC` with `overridden_warnings[]`.
 - **Day-2 Telemetry Introspection & Operations (cf. Datadog Fleet Automation):** Live runtime capabilities, bounded telemetry snapshots, zero-network isolated processor previews, redacted error logs, and cooled-down Collector restarts execute remotely over OpAMP without SSH access.
 
 ---
@@ -46,8 +46,8 @@ Conceptual industry benchmarks (for domain workflow clarity only):
 | **Asset Association** | `core-backend` (`agent-management`) | Core business binding record `fleet:<id>` (`asset_association_id`) linking an Asset (`node_id`), `agent_id`, `enrollment_id`, and `association_status` (`ACTIVE \| REVOKED`). |
 | **Revision** | `fleet-manager` (`configuration`) | Immutable UUIDv4 `revision_id` with `sha256` deduplication, `source` (`RAW_YAML \| COMPOSER`), `status` (`VALIDATED`), `raw_yaml`, and extracted `required_components` (`[{ kind, type }]`). |
 | **Assignment** | `fleet-manager` (`rollout`) | One document per `agent_id` scoped to current `enrollment_id`; tracks ownership (`managed_by`: `MANUAL \| POLICY`, `owner_id`), hashes (`desired_hash`, `reported_hash`, `effective_hash`), `state` (`PENDING \| CONVERGED \| ERROR`), and `previous_revision_id`. |
-| **Deployment** | `fleet-manager` (`rollout`) | Immutable bulk rollout target snapshot (max 1,000 `target_agent_ids`), asynchronous fan-out via NATS JetStream `FLEET_COMMANDS` (`DeploymentWorkerPool`), `force_override` flag, and per-target dispatch + assignment convergence state. |
-| **Policy** | `fleet-manager` (`rollout`) | Named exact-match flat selector (`Record<string, string>` of 1..16 keys such as `os`, `env`, or host tag keys) bound to `desired_revision_id` and `enabled`. |
+| **Deployment** | `fleet-manager` (`rollout`) | Immutable bulk rollout target snapshot (`fleet_deployment_targets` collection; max 10,000 in Fleet domain, 1,000 per Core public DTO), supporting `strategy` (`immediate \| canary \| rolling`), `canary_percent`, `wave_size`, `failure_threshold_percent`, `scheduled_at`, `auto_rollback`, asynchronous fan-out via NATS JetStream `FLEET_COMMANDS` (`DeploymentWorkerPool`), and per-target `wave_index` + convergence state. |
+| **Policy** | `fleet-manager` (`rollout`) | Named selector (`Record<string, string>` and/or `selector_cel`, max 512 chars on `os`, `arch`, `env`, `hostname`, `tags`) with `priority` (`-1000..10000`), `desired_revision_id`, and `enabled`. |
 | **Operation** | `fleet-manager` / `core-backend` | Tracked async Collector restart operation (`COLLECTOR_RESTART`, UUIDv4 `operation_id`) polled via `GET /api/v1/fleet/operations/:operationId`. |
 
 ---
@@ -79,15 +79,16 @@ stateDiagram-v2
 1. **`MANUAL`** (set by `PUT /agents/:agentId/assignment`, `POST /agents/:agentId/assignment/rollback`, or `POST /deployments` when creating/overriding an assignment): locks the agent against all automatic `POLICY` writes and blocks `POST /deployments` unless `force_override: true` is passed.
 2. **`POLICY`**: continuously reconciled on connect, policy mutation, or `DELETE /agents/:agentId/assignment/manual-lock` (`MANUAL -> POLICY`).
    - **Deterministic Policy Tie-Breaking:** When multiple enabled Policies match an Agent, the winner is selected deterministically by:
-     1. Selector specificity (`Object.keys(selector).length` descending)
-     2. Most recently updated (`updated_at` descending)
-     3. Policy ID (`policy_id` ascending)
+     1. Priority (`priority` descending, default `0`)
+     2. Selector specificity (`Object.keys(selector).length + (selector_cel ? 1 : 0)` descending)
+     3. Most recently updated (`updated_at` descending)
+     4. Policy ID (`policy_id` ascending)
    - Non-winning matched Policies report affected Agents in `overridden_warnings[]` (`{ agent_id, winning_policy_id, winning_policy_name }`).
    - Policy deletion leaves currently running Collector config untouched until replaced.
 
 #### C. Bulk Deployment & Collector Restart States
-- **Bulk Deployment `status`:** `IN_PROGRESS` (any target `QUEUED` or joined `assignment_state == PENDING`) → `COMPLETED_WITH_FAILURES` (none queued/pending, `>= 1` `ERROR`) or `COMPLETED`.
-  - Per-target `state`: `QUEUED` | `DISPATCHED` | `SKIPPED` (`skip_reason`: `OWNED_BY_MANUAL` | `AGENT_NOT_FOUND_OR_REVOKED` | `INCOMPATIBLE_RUNTIME`).
+- **Bulk Deployment `status`:** `SCHEDULED` (waiting for `scheduled_at`), `IN_PROGRESS` (active `current_wave` running or targets `PENDING`), `PAUSED` (error rate exceeded `failure_threshold_percent`), `ROLLED_BACK` (auto-rollback reverted applied targets when `auto_rollback: true`), `COMPLETED_WITH_FAILURES`, or `COMPLETED`.
+  - Per-target `state`: `QUEUED` | `DISPATCHED` | `SKIPPED` (`skip_reason`: `OWNED_BY_MANUAL` | `AGENT_NOT_FOUND_OR_REVOKED` | `INCOMPATIBLE_RUNTIME` | `MISSING_ENV_VARS`), plus `wave_index` (`0` for Canary, `1..K` for rolling waves).
   - Per-target `assignment_state` (joined from live `Assignment` for `DISPATCHED` targets): `PENDING` | `CONVERGED` | `ERROR`.
 - **Collector Restart `status`:** `PENDING` → `VERIFIED_HEALTHY` (Supervisor reconnects/reports new `StartTimeUnixNano != PreviousStartTimeUnixNano` AND `Healthy == true` within 30s) or `FAILED`. Repeated calls within 60s return `409` (`RESTART_COOLDOWN`).
 
@@ -110,7 +111,7 @@ stateDiagram-v2
 - **Base Prefix & Auth:** `/api/v1` with `Authorization: Bearer <HumanAccessToken>` JWT (or Core browser session cookie). Public bootstrap routes (`/api/v1/fleet/bootstrap/*`) require no auth.
 - **Success Envelope:** `{ "data": <payload>, "meta": { "request_id": "...", "trace_id"?: "..." }, "pagination"?: { "type": "cursor", "next_cursor": string | null } }`. (`204 No Content` responses have no body.)
 - **Errors (RFC 9457 `application/problem+json`):** `{ "type", "title", "status", "detail", "instance", "code", "request_id", "branchTag"?, "fallback"? }`.
-  - HTTP `501 Not Implemented` indicates an explicitly deferred capability (`branchTag: "BRANCH[...]"`, e.g., `FIELD_LEVEL_ABAC_DEFERRED`, `MULTI_TENANT_FEDERATION_DEFERRED`, `TWO_WAY_SYNC_DEFERRED`, `TARGET_QUERY_DEFERRED`, `CANARY_ROLLOUT_DEFERRED`, `SCHEDULED_ROLLOUT_DEFERRED`, `ATOMIC_ALL_ROLLBACK_DEFERRED`, `POLICY_CEL_DEFERRED`, `POLICY_PRIORITY_MERGE_DEFERRED`, `CUSTOM_REMEDIATION_SCRIPTS_DEFERRED`, `HOST_REBOOT_DEFERRED`, `AGENT_UPGRADE_DEFERRED`).
+  - HTTP `501 Not Implemented` indicates an explicitly deferred capability (`branchTag: "BRANCH[...]"`, e.g., `FIELD_LEVEL_ABAC_DEFERRED`, `MULTI_TENANT_FEDERATION_DEFERRED`, `TWO_WAY_SYNC_DEFERRED`, `TARGET_QUERY_DEFERRED`, `ATOMIC_ALL_ROLLBACK_DEFERRED`, `CUSTOM_REMEDIATION_SCRIPTS_DEFERRED`, `HOST_REBOOT_DEFERRED`).
   - HTTP `502 FLEET_INVALID_RESPONSE`: Core fail-closed rejection when Fleet returns malformed/invariant-violating responses.
   - HTTP `503 FLEET_UNAVAILABLE`: safe to inspect/retry with the **exact same** `Idempotency-Key`.
 - **Idempotency-Key Formats:**
@@ -199,10 +200,10 @@ stateDiagram-v2
    - Response (`200 OK`, paginated): `[{ "agent_id", "trust_status": "ACTIVE | REVOKED | UNKNOWN", "node": { "id", "name": string | null } | null, "asset_association": { "asset_association_id", "association_status": "ACTIVE | REVOKED" } | null }]`.
 3. **`GET /api/v1/fleet/agents/:agentId`** (`fleet:read`) -> Response (`200 OK`): single `FleetAgentView` item (`404` if not found).
 4. **`GET /api/v1/fleet/agents/:agentId/runtime`** (`fleet:read`)
-   - Response (`200 OK`): `{ "agent_id", "live": boolean, "os"?, "env"?, "service_name"?, "service_version"?, "host_tags": Record<string,string>, "advertised_capabilities": string[], "available_components": { "hash"?, "complete": boolean, "items": [{ "kind", "type" }], "reported_at"? } }`.
+   - Response (`200 OK`): `{ "agent_id", "live": boolean, "os"?, "env"?, "service_name"?, "service_version"?, "host_tags": Record<string,string>, "advertised_capabilities": string[], "available_components": { "hash"?, "complete": boolean, "items": [{ "kind", "type" }], "reported_at"? }, "configured_env_keys": string[] }`.
 5. **`POST /api/v1/fleet/agents/:agentId/compatibility-check`** (`fleet:read`)
    - Request: `{ "revision_id"?: "<uuid>", "required_components"?: [{ "kind": "receiver|processor|exporter|extension|connector", "type": "<str>" }] }` (at least one required).
-   - Response (`200 OK`): `{ "compatible": boolean, "reason": string, "missing": [{ "kind", "type" }] }`.
+   - Response (`200 OK`): `{ "compatible": boolean, "reason": string, "missing": [{ "kind", "type" }], "missing_env_vars": string[] }` (3-layer pre-flight: runtime eligibility, components, and collector env keys -> `reason: "MISSING_ENV_VARS"` when missing).
 
 ---
 
@@ -227,18 +228,18 @@ stateDiagram-v2
 3. **`POST /api/v1/fleet/agents/:agentId/assignment/rollback`** (`fleet:rollout:execute`, `Idempotency-Key` UUIDv4/ULID) → `202 Accepted` (`AssignmentView`).
 4. **`DELETE /api/v1/fleet/agents/:agentId/assignment/manual-lock`** (`fleet:rollout:execute`) → `200 OK` (`AssignmentView`, `managed_by = "POLICY"`).
 5. **`POST /api/v1/fleet/deployments`** (`fleet:rollout:execute`, `Idempotency-Key` UUIDv4/ULID)
-   - Request: `{ "revision_id": "<uuid>", "target_agent_ids": ["<uuid>"], "force_override"?: boolean }`. (Deferred fields `target_query`, `canary_percent`, `strategy`, `scheduled_at` → `501`.)
-   - Response (`202 Accepted`): `{ "deployment_id", "revision_id", "revision_hash", "force_override", "status": "IN_PROGRESS | COMPLETED | COMPLETED_WITH_FAILURES", "summary": { "total", "queued", "dispatched", "skipped", "pending", "converged", "error" }, "total_targets", "created_by", "created_at", "updated_at", "deduplicated" }`.
-6. **`GET /api/v1/fleet/deployments`** (`fleet:read`) & **`GET /api/v1/fleet/deployments/:deploymentId`** (`fleet:read`)
-   - Detail includes `targets: [{ "agent_id", "managed_by": "MANUAL | POLICY", "state": "QUEUED | DISPATCHED | SKIPPED", "assignment_state"?: "PENDING | CONVERGED | ERROR", "skip_reason"?, "previous_revision_id"?, "last_error"?, "updated_at" }]`.
+   - Request: `{ "revision_id": "<uuid>", "target_agent_ids": ["<uuid>"], "force_override"?: boolean, "strategy"?: "immediate|canary|rolling", "canary_percent"?: 0..50, "wave_size"?: 1..1000, "failure_threshold_percent"?: 0..100, "scheduled_at"?: "<iso>", "auto_rollback"?: boolean }`. (Only `target_query` remains deferred → `501`.)
+   - Response (`202 Accepted`): `{ "deployment_id", "revision_id", "revision_hash", "force_override", "strategy"?, "canary_percent"?, "scheduled_at"?, "current_wave"?, "total_waves"?, "auto_rollback"?, "paused_reason"?, "status": "IN_PROGRESS | COMPLETED | COMPLETED_WITH_FAILURES | SCHEDULED | PAUSED | ROLLED_BACK", "summary": { "total", "queued", "dispatched", "skipped", "pending", "converged", "error" }, "total_targets", "created_by", "created_at", "updated_at", "deduplicated" }`.
+6. **`GET /api/v1/fleet/deployments`** (`fleet:read`, optional `status` filter) & **`GET /api/v1/fleet/deployments/:deploymentId`** (`fleet:read`)
+   - Detail includes `targets: [{ "agent_id", "managed_by": "MANUAL | POLICY", "state": "QUEUED | DISPATCHED | SKIPPED", "assignment_state"?: "PENDING | CONVERGED | ERROR", "skip_reason"?, "previous_revision_id"?, "last_error"?, "wave_index"?, "updated_at" }]`.
 7. **`POST /api/v1/fleet/deployments/:deploymentId/targets/:agentId/rollback`** (`fleet:rollout:execute`, `Idempotency-Key` UUIDv4/ULID)
    - Body: `{ "atomic_all"?: false }` (`atomic_all: true` → `501`).
    - Response (`202 Accepted`): `{ "deployment_id", "agent_id", "target_state": "QUEUED | DISPATCHED | SKIPPED | UNSPECIFIED", "assignment"?: AssignmentView }`.
 8. **Policies:**
-   - **`POST /api/v1/fleet/policies`** (`fleet:policy:write`, optional `Idempotency-Key`) → `201 Created` `{ ...PolicyView, "matched_agents": string[], "overridden_warnings": PolicyOverrideWarning[], "overridden_manual_agents": string[] }`.
+   - **`POST /api/v1/fleet/policies`** (`fleet:policy:write`, optional `Idempotency-Key`) — accepts `selector`, `selector_cel`, `priority` (`-1000..10000`), `desired_revision_id`, `enabled` (`remediation_script` → `501`) → `201 Created` `{ ...PolicyView, "matched_agents": string[], "overridden_warnings": PolicyOverrideWarning[], "overridden_manual_agents": string[] }`.
    - **`GET /api/v1/fleet/policies`** (`fleet:read`) → `200 OK` paginated `[{ "policy": PolicyView, "matched_count", "overridden_warning_count", "overridden_manual_count" }]`.
    - **`GET /api/v1/fleet/policies/:policyId`** (`fleet:read`) → `200 OK` `{ ...PolicyView, "matched_agents", "overridden_warnings", "overridden_manual_agents" }`.
-   - **`PATCH /api/v1/fleet/policies/:policyId`** (`fleet:policy:write`) → `200 OK` `{ "policy": PolicyView, "matched_agents", "overridden_warnings", "overridden_manual_agents" }`.
+   - **`PATCH /api/v1/fleet/policies/:policyId`** (`fleet:policy:write`) — accepts `selector`, `clear_selector`, `selector_cel`, `clear_selector_cel`, `priority`, `desired_revision_id`, `enabled` → `200 OK` `{ "policy": PolicyView, "matched_agents", "overridden_warnings", "overridden_manual_agents" }`.
    - **`DELETE /api/v1/fleet/policies/:policyId`** (`fleet:policy:write`) → `204 No Content`.
 
 ---
@@ -252,6 +253,7 @@ stateDiagram-v2
 5. **`GET /api/v1/fleet/operations/:operationId`** (`fleet:read`)
    - Polls `COLLECTOR_RESTART` operations (`200 OK`): `{ "operation_id", "type": "COLLECTOR_RESTART", "agent_id", "target": { "type": "AGENT", "id" }, "status", "previous_start_time", "new_start_time", "requested_at", "completed_at": string | null, "error": { "message": string } | null }`.
 6. **`GET /api/v1/fleet/audit-events`** & **`GET /api/v1/fleet/agents/:agentId/audit-events`** (`fleet:read`)
+   - `GET /api/v1/fleet/audit-events` also supports `limit` (`1..100`), `verify_hash_chain=true` (returns `{ valid, checked_count, broken_at_seq?, broken_event_id?, latest_seq?, latest_hash? }`), and `export=ndjson|cef` (downloads raw `fleet-audit-events.ndjson` or `fleet-audit-events.cef`).
 
 ---
 

@@ -35,6 +35,14 @@ IAM does **not** provide public sign-up, custom roles, or Agent authentication.
 - Store the rotating `refresh_token` only in platform secure storage; replace it after every successful refresh. Keep `access_token` in memory where practical.
 - Coordinate concurrent refresh calls so only one rotation request is in flight at a time. Clear the saved refresh token and require sign-in on refresh failure.
 
+### Enterprise OIDC PKCE SSO
+
+- Public endpoints (`security: []`):
+  - `GET /api/v1/auth/sso/providers` → `{ providers: [{ id, display_name }] }` (renders SSO login buttons only when providers are configured).
+  - `GET /api/v1/auth/sso/oidc/:providerId/start` → `{ authorization_url, state }` (`Cache-Control: no-store`). Save `providerId` in `sessionStorage['ar-imms:sso:provider']` before redirecting the browser.
+  - `POST /api/v1/auth/sso/oidc/:providerId/callback` with `{ code, state }` → exchanges the authorization code + server-stored PKCE `S256` verifier for a standard `NativeTokenSet` (`access_token`, `refresh_token`, `token_type`, `expires_in`, `refresh_expires_at`, `must_change_password`).
+- Frontend callback route: `/callback` (`src/app/(auth)/callback/page.tsx`) reads `code`, `state`, and optional `provider` (falling back to `sessionStorage['ar-imms:sso:provider']`), completes the callback POST, stores the session, and calls `GET /api/v1/auth/me`.
+
 ### Forced Password Change
 
 - Login returns `must_change_password`. When `true`, route the user exclusively to the password-change screen before allowing any normal app routes.
@@ -76,3 +84,11 @@ Accounts created by an admin are immediately `ACTIVE` with `must_change_password
 - Tokens are single-use and expire after 24 hours by default. Updating a user's email via `PATCH /api/v1/users/{user_id}` revokes the old token; resend to the new address.
 - Handle `400` (invalid/expired token), `404` (not eligible for resend), `409` (concurrent change), `429` (rate limit — honor `Retry-After`), and `503` (email delivery unavailable).
 - Do not invent password complexity rules beyond the contract's 12–256 character length requirement.
+
+---
+
+## 6. Centralized Audit Log, Hash-Chain Verification & SIEM Export (`audit:read`)
+
+- `GET /api/v1/audit/events`: Cursor-paginated chronological audit feed covering IAM, Asset, Incident, and Fleet NATS (`fleet.audit.>`) events (`page_size` 1..100, filters `occurred_from`, `occurred_to`, `actor_id`, `agent_id`, `action`, `resource_type`, `resource_id`, `request_id`).
+- `GET /api/v1/audit/events?verify_hash_chain=true`: Runs sequential SHA-256 tamper verification over chained records (`chainSeq`, `prevHash`, `entryHash`) and returns `{ valid, checked_count, broken_at_seq?, broken_event_id?, latest_seq?, latest_hash? }`.
+- `GET /api/v1/audit/events?export=ndjson|cef`: Downloads raw `audit-events.ndjson` (`application/x-ndjson`) or `audit-events.cef` (`text/plain`).

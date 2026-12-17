@@ -39,7 +39,7 @@ npx openapi-typescript docs/shared/contracts/public-api/fleet-management-v1.open
 ### Base Prefix & Authentication
 
 - All Core endpoints are mounted under `/api/v1` (except health probes `/health/live`, `/health/ready`).
-- Protected endpoints require `Authorization: Bearer <HumanAccessToken>` (or Core browser session cookie + `X-CSRF-Token` on refresh/logout). Public bootstrap routes (`/api/v1/fleet/bootstrap/*`) and `/api/v1/auth/account-setup` use `security: []`.
+- Protected endpoints require `Authorization: Bearer <HumanAccessToken>` (or Core browser session cookie + `X-CSRF-Token` on refresh/logout). Public bootstrap routes (`/api/v1/fleet/bootstrap/*`), `/api/v1/auth/account-setup`, and OIDC SSO routes (`/api/v1/auth/sso/*`) use `security: []`.
 
 ### Standard Success Envelope
 
@@ -59,12 +59,12 @@ Ordinary controller results are wrapped by Core's response interceptor:
 - `meta.request_id` is always attached (also echoed in `X-Request-Id` response header). `meta.trace_id` appears when an active trace is present.
 - Paginated responses include `pagination`:
   - **Cursor pagination:** `{ "type": "cursor", "next_cursor": "..." }` (`null` means no next page; pass cursors back unchanged as opaque strings).
-  - **Page pagination:** `{ "page", "page_size", "has_next", "has_prev", "total_items"?, "total_pages"? }`. Default `page_size` is `20`, max `100` (or `50` on Fleet list endpoints). Unknown query keys are rejected.
+  - **Page pagination:** `{ "page", "page_size", "has_next", "has_prev", "total_items"?, "total_pages"? }`. Default `page_size` is `20`, max `100` (`50` on most Fleet list endpoints; `100` on `fleet/audit-events`). Unknown query keys are rejected.
 
 ### Exceptions to the Standard Envelope
 
 - **`204 No Content`** (e.g., `DELETE /fleet/invitations/:id`, `POST /fleet/asset-associations/:id/unlink`, `DELETE /asset-topology/assets/:id/placement`, `POST /retire`, `DELETE /purge`, `DELETE /users/:id`): **bodyless**. Do not attempt to parse JSON or unwrap `data`.
-- **`@RawResponse()` routes:** Health routes, `/api/v1/fleet/bootstrap/*` (PEM / PowerShell / Bash text), `/api/v1/asset-topology/labels/:format` (PDF/SVG binary), and `/api/v1/incidents/stream` (Server-Sent Events) return raw payloads instead of `{ data, meta }`.
+- **`@RawResponse()` routes:** Health routes, `/api/v1/fleet/bootstrap/*` (PEM / PowerShell / Bash text), `/api/v1/asset-topology/labels/:format` (PDF/SVG binary), `/api/v1/audit/events?export=ndjson|cef` and `/api/v1/fleet/audit-events?export=ndjson|cef` (`application/x-ndjson` or `text/plain` attachments), and `/api/v1/incidents/stream` (Server-Sent Events) return raw payloads instead of `{ data, meta }`.
 
 ---
 

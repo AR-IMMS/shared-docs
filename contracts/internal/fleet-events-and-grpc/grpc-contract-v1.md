@@ -107,8 +107,8 @@ All four services below run on the same private mTLS gRPC listener (`fleet-manag
 
 | RPC | Request → Response | Notes |
 |---|---|---|
-| `GetAgentRuntime` | `{ agent_id }` → `{ agent_id, live, os, env, service_name, service_version, advertised_capabilities[], available_components { hash, complete, items[], reported_at }, host_tags }` | Read-only live session inspection. Offline returns `live=false`. |
-| `CheckCompatibility` | `{ agent_id, required_components[] }` → `{ compatible, reason, missing[] }` | Offline returns `compatible=false`, `reason="RUNTIME_NOT_ELIGIBLE"`. |
+| `GetAgentRuntime` | `{ agent_id }` → `{ agent_id, live, os, env, service_name, service_version, advertised_capabilities[], available_components { hash, complete, items[], reported_at }, host_tags, configured_env_keys[] }` | Read-only live session inspection. Offline returns `live=false`. |
+| `CheckCompatibility` | `{ agent_id, required_components[], required_env_vars[] }` → `{ compatible, reason, missing[], missing_env_vars[] }` | Offline returns `compatible=false`, `reason="RUNTIME_NOT_ELIGIBLE"`; missing required collector env keys returns `compatible=false`, `reason="MISSING_ENV_VARS"`. |
 
 ### `arimms.fleet.config.v1.ConfigurationService` (`proto/fleet/v1/configuration.proto`)
 
@@ -128,9 +128,9 @@ All four services below run on the same private mTLS gRPC listener (`fleet-manag
 - **Enums:**
   - `ManagedBy`: `MANUAL`, `POLICY`
   - `AssignmentState`: `PENDING`, `CONVERGED`, `ERROR`
-  - `DeploymentStatus`: `IN_PROGRESS`, `COMPLETED`, `COMPLETED_WITH_FAILURES`
+  - `DeploymentStatus`: `IN_PROGRESS`, `COMPLETED`, `COMPLETED_WITH_FAILURES`, `SCHEDULED`, `PAUSED`, `ROLLED_BACK`
   - `DeploymentTargetState`: `QUEUED`, `DISPATCHED`, `SKIPPED`
-- **Metadata:** Mutating RPCs require `x-arimms-actor-id`; idempotent RPCs require `x-idempotency-key` or `request.idempotency_key`. Supports both `linux` and `windows` targets.
+- **Metadata:** Mutating RPCs require `x-arimms-actor-id`; idempotent RPCs require `x-idempotency-key` or `request.idempotency_key`. Supports both `linux` (`amd64`/`arm64`) and `windows` targets.
 
 | RPC | Request → Response | Notes |
 |---|---|---|
@@ -138,14 +138,14 @@ All four services below run on the same private mTLS gRPC listener (`fleet-manag
 | `GetAssignment` | `{ agent_id }` → `{ assignment }` | Returns `state` (`PENDING \| CONVERGED \| ERROR`), hashes, `previous_revision_id`. |
 | `RollbackAgent` | `{ agent_id, target_revision_id, idempotency_key }` → `{ assignment }` | Falls back to `previous_revision_id` when `target_revision_id` is omitted. |
 | `ReleaseManualOwnership` | `{ agent_id, idempotency_key }` → `{ assignment }` | Transitions `MANUAL` → `POLICY` and triggers policy re-evaluation. |
-| `CreateDeployment` | `{ revision_id, target_agent_ids[], force_override, idempotency_key, ...deferred }` → `{ deployment, deduplicated }` | Enqueues targets onto NATS JetStream `FLEET_COMMANDS` (`fleet.rollout.reconcile.<agent_id>`). Deferred fields (`target_query`, `canary_percent`, `strategy`, `scheduled_at`) return `UNIMPLEMENTED`. |
-| `ListDeployments` | `{ cursor, limit, status }` → `{ items[], next_cursor }` | Cursor-paginated `DeploymentSummaryItem[]`. |
-| `GetDeployment` | `{ deployment_id }` → `{ deployment }` | Summary (`total, queued, dispatched, skipped, pending, converged, error`) + `targets[]` (each with `state` and `assignment_state`). |
+| `CreateDeployment` | `{ revision_id, target_agent_ids[], force_override, idempotency_key, strategy, canary_percent, wave_size, failure_threshold_percent, scheduled_at, auto_rollback, ...deferred }` → `{ deployment, deduplicated }` | Supports `immediate`, `canary` (`canary_percent` 1..50), `rolling` (`wave_size` 1..1000), `scheduled_at`, and `auto_rollback`. Enqueues active-wave targets onto NATS JetStream `FLEET_COMMANDS` (`fleet.rollout.reconcile.<agent_id>`). Only `target_query` remains `UNIMPLEMENTED`. |
+| `ListDeployments` | `{ cursor, limit, status }` → `{ items[], next_cursor }` | Cursor-paginated `DeploymentSummaryItem[]` including `strategy`, `canary_percent`, `scheduled_at`, `current_wave`, `total_waves`, `auto_rollback`, `paused_reason`. |
+| `GetDeployment` | `{ deployment_id }` → `{ deployment }` | Summary (`total, queued, dispatched, skipped, pending, converged, error`) + `targets[]` (each with `state`, `assignment_state`, and `wave_index`). |
 | `RollbackDeploymentTarget` | `{ deployment_id, agent_id, idempotency_key, atomic_all }` → `{ deployment_id, agent_id, target_state, assignment }` | `atomic_all=true` returns `UNIMPLEMENTED`. |
-| `CreatePolicy` | `{ name, selector, desired_revision_id, enabled, idempotency_key, ...deferred }` → `{ policy, matched_agents[], overridden_warnings[], overridden_manual_agents[] }` | Exact-match selector (`1..16` pairs); deterministic tie-breaking (specificity DESC, `updated_at` DESC, `policy_id` ASC) emits `overridden_warnings[]`. Deferred fields (`selector_cel`, `priority`, `remediation_script`) return `UNIMPLEMENTED`. |
-| `ListPolicies` | `{ cursor, limit, optional enabled }` → `{ items[], next_cursor }` | Each item has `policy`, `matched_count`, `overridden_warning_count`, `overridden_manual_count`. |
+| `CreatePolicy` | `{ name, selector, desired_revision_id, enabled, idempotency_key, selector_cel, priority, ...deferred }` → `{ policy, matched_agents[], overridden_warnings[], overridden_manual_agents[] }` | Exact-match `selector` and/or `selector_cel` (`maxLength: 512`, cost limit `1000`) with `priority` (`-1000..10000`). Winning order: `priority` DESC, specificity DESC (`+1` for `selector_cel`), `updated_at` DESC, `policy_id` ASC. Only `remediation_script` remains `UNIMPLEMENTED`. |
+| `ListPolicies` | `{ cursor, limit, optional enabled }` → `{ items[], next_cursor }` | Each item has `policy` (including `selector_cel`, `priority`), `matched_count`, `overridden_warning_count`, `overridden_manual_count`. |
 | `GetPolicy` | `{ policy_id }` → `{ policy, matched_agents[], overridden_warnings[], overridden_manual_agents[] }` | Live match and override breakdown. |
-| `UpdatePolicy` | `{ policy_id, name, selector, clear_selector, desired_revision_id, enabled, ...deferred }` → `{ policy, matched_agents[], overridden_warnings[], overridden_manual_agents[] }` | Re-evaluates affected agents. |
+| `UpdatePolicy` | `{ policy_id, name, selector, clear_selector, desired_revision_id, enabled, selector_cel, clear_selector_cel, priority, ...deferred }` → `{ policy, matched_agents[], overridden_warnings[], overridden_manual_agents[] }` | Re-evaluates affected agents. Only `remediation_script` returns `UNIMPLEMENTED`. |
 | `DeletePolicy` | `{ policy_id }` → `{}` | Leaves running Collector configs untouched; re-evaluates remaining policies. |
 
 ### `arimms.fleet.operations.v1.OperationsService` (`proto/fleet/operations/v1/operations.proto`)

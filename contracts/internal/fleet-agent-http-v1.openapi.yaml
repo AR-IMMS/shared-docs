@@ -5,7 +5,7 @@ info:
   description: |
     Describes the Fleet Manager HTTP routes retained in this build:
     - Always mounted: `/health/live` and `/health/ready`
-    - Mounted when `FLEET_ENROLLMENT_ENABLED=true`: `/v1/enrollment/exchanges` and `/v1/enrollment/recoveries`
+    - Mounted when `FLEET_ENROLLMENT_ENABLED=true`: `/v1/enrollment/exchanges`, `/v1/enrollment/recoveries`, `/v1/credentials/rotate`, and `/v1/agents/self/desired-package`
     - Mounted when `FLEET_ENROLLMENT_ENABLED=true` and `FLEET_OTLP_INGRESS_CLIENT_CN` is set: `/internal/v1/otlp/credentials/introspect`
     - Mounted when `FLEET_API_DOCS_ENABLED=true`: `/openapi.yaml`, `/docs`, and `/docs/*`
 
@@ -22,6 +22,7 @@ servers:
 tags:
   - name: Health
   - name: Enrollment (Agent HTTP)
+  - name: Agent Lifecycle (Agent HTTP)
   - name: OTLP Ingress Introspection
 paths:
   /health/live:
@@ -121,6 +122,63 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
+  /v1/credentials/rotate:
+    post:
+      tags: [Agent Lifecycle (Agent HTTP)]
+      summary: Rotate an Agent's OTLP write credential
+      description: "Requires a valid OpAMP bearer token (opamp.connect). Request bodies are limited to 32 KiB with unknown fields rejected. Returns a new scoped otlp.write credential with Cache-Control: no-store."
+      security: [{ OpAMPBearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RotateOTLPCredentialRequest' }
+      responses:
+        '200':
+          description: Rotated OTLP write credential issued
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RotateOTLPCredentialResponse' }
+        '400': { $ref: '#/components/responses/NoStoreProblem' }
+        '401': { $ref: '#/components/responses/NoStoreProblem' }
+        '503': { $ref: '#/components/responses/NoStoreProblem' }
+  /v1/agents/self/desired-package:
+    get:
+      tags: [Agent Lifecycle (Agent HTTP)]
+      summary: Query the desired collector package target for the authenticated Agent
+      description: Requires a valid OpAMP bearer token (`opamp.connect`). Matches `<os>/<arch>` or `"default"` target if configured.
+      security: [{ OpAMPBearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+        - name: os
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 32 }
+        - name: arch
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 32 }
+      responses:
+        '200':
+          description: Desired collector package target
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DesiredPackageResponse' }
+        '204':
+          description: No desired package upgrade configured for this agent
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+        '401': { $ref: '#/components/responses/NoStoreProblem' }
+        '503': { $ref: '#/components/responses/NoStoreProblem' }
   /internal/v1/otlp/credentials/introspect:
     post:
       tags: [OTLP Ingress Introspection]
@@ -148,6 +206,10 @@ paths:
         '503': { $ref: '#/components/responses/NoStoreProblem' }
 components:
   securitySchemes:
+    OpAMPBearerAuth:
+      type: http
+      scheme: bearer
+      description: Scoped `opamp.connect` bearer credential issued during Agent enrollment.
     OTLPIngressClientCertificate:
       type: mutualTLS
       description: Dedicated TLS client certificate verified for the OTLP Gateway ingress common name.
@@ -227,6 +289,30 @@ components:
         credential: { type: string }
         credential_scope: { const: otlp.write }
         credential_expires_at: { type: [string, 'null'], format: date-time }
+    RotateOTLPCredentialRequest:
+      type: object
+      additionalProperties: false
+      required: [agent_id]
+      properties:
+        agent_id: { type: string, format: uuid }
+    RotateOTLPCredentialResponse:
+      type: object
+      required: [schema_version, credential_id, credential, credential_scope, credential_expires_at]
+      properties:
+        schema_version: { type: integer, const: 1 }
+        credential_id: { type: string }
+        credential: { type: string }
+        credential_scope: { const: otlp.write }
+        credential_expires_at: { type: [string, 'null'], format: date-time }
+    DesiredPackageResponse:
+      type: object
+      required: [schema_version, package_name, version, download_url, sha256]
+      properties:
+        schema_version: { type: integer, const: 1 }
+        package_name: { type: string }
+        version: { type: string }
+        download_url: { type: string, format: uri }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
     OTLPIntrospectionResponse:
       type: object
       required: [schema_version, active]

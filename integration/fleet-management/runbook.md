@@ -6,11 +6,11 @@ Operational guide for deploying, configuring, rotating secrets, and troubleshoot
 
 ## 1. Service & Port Map (Local / Standard Topology)
 
-| Component | Purpose | Local Port(s) | Trust / Auth |
+| Component | Purpose | Internal / Host Port(s) | Trust / Auth |
 |---|---|---|---|
-| `core-backend` | Human REST API (`/api/v1/fleet/*`), RBAC, Restate workflows | `18080` (HTTP), `9080` (Restate) | JWT Bearer + `fleet:*` permissions |
-| `fleet-manager` | Identity, OpAMP server, Config Validator, Rollout, Operations | `28081` (HTTPS), `28082` (OpAMP WSS), `18083` (gRPC mTLS) | mTLS (`CORE_CLIENT_CN`, `INGRESS_CLIENT_CN`) + OpAMP Bearer + 16B UID |
-| `otlp-ingress` | Authenticated OTLP/HTTP ingress | `14319` (TLS) | Bearer token introspected via `fleet-manager` |
+| `core-backend` | Human REST API (`/api/v1/fleet/*`), RBAC, OIDC SSO, Audit | `:18080` (HTTP), `:9080` (Restate) | JWT Bearer + `fleet:*` permissions |
+| `fleet-manager` | Identity, OpAMP server, Config Validator, Rollout, Operations | Container `:18081` (HTTPS) / `:18082` (OpAMP WSS) / `:18083` (gRPC); Host `28081` / `28082` / `18083` | mTLS (`CORE_CLIENT_CN`, `INGRESS_CLIENT_CN`) + OpAMP Bearer + 16B UID |
+| `otlp-ingress` | Authenticated OTLP/HTTP ingress | Container `:4317` (TLS); Host `14319` | Bearer token introspected via `fleet-manager` + bounded cache + NATS revocation eviction |
 | `telemetry-agent` | `agentctl` + `opampsupervisor` + `otelcol` | Host-local status/health ports | `collector.env` strict ACL + supervisor token |
 
 ---
@@ -46,11 +46,20 @@ agentctl env list --json
 - **Policy (tag-based continuous convergence):** `POST /api/v1/fleet/policies` with `{ name, selector: { stack: "redis" }, desired_revision_id, enabled: true }`. Note: agents with an active manual assignment lock will not be overwritten by Policy until `DELETE /api/v1/fleet/agents/:agentId/assignment/manual-lock` is called.
 - **Bulk Deployment (explicit snapshot):** `POST /api/v1/fleet/deployments` with `{ revision_id, target_agent_ids, force_override: true }` and an `Idempotency-Key` header.
 
-### 2.4 Zero-Revision Secret Rotation
+### 2.4 Zero-Revision Secret Rotation & OTLP Caching
 To rotate a database/Redis password on one host:
 1. Run `agentctl env set REDIS_PASSWORD` on that host with the new password.
-2. Wait up to **5–10 seconds** for `watchSupervisorCredential` to reload `opampsupervisor`.
+2. Wait up to **5–10 seconds** for `watchSupervisorCredential` to reload `opampsupervisor` (also refreshes `arimms.env_keys`).
 3. Confirm telemetry continues arriving in Prometheus/Grafana without creating a new Fleet Revision.
+
+For **OTLP ingestion**, `telemetry-agent`'s `OTLPRotationLoop` automatically rotates the 90-day OTLP credential via `POST /v1/credentials/rotate`. `otlp-ingress` caches valid introspections and evicts revoked agents immediately via NATS (`FLEET_EVENTS`):
+- `OTLP_INGRESS_NATS_URL`: NATS endpoint for revocation eviction.
+- `OTLP_INGRESS_VERIFY_CACHE_TTL` (default `30s`), `OTLP_INGRESS_VERIFY_CACHE_MAX_ENTRIES` (default `10000`).
+
+### 2.5 HA Control Plane Overlay, `linux/arm64`, Air-Gapped Mirror & Upgrade
+- **HA Deployment (`ar-imms-infra/deploy/compose.ha.yaml`):** Runs a 3-node NATS JetStream cluster (`nats`, `nats-2`, `nats-3`), sets `FLEET_NATS_STREAM_REPLICAS=3` (`1..5`), scales `fleet-manager` (`FLEET_MANAGER_REPLICAS`, default `2`) and `otlp-ingress` (`OTLP_INGRESS_REPLICAS`, default `2`) behind an L4 TLS Nginx proxy (`28081`, `28082`, `14319`). Active replicas coordinate background sweepers via JetStream KV bucket `fleet_leaders` (key `sweeper`, TTL `20s`, renew `8s`).
+- **`linux/arm64` & Air-Gapped Install:** Both `install.sh` (`--base-url`) and `agentctl install --artifact-base-url` (or `AR_IMMS_ARTIFACT_BASE_URL`) redirect artifact downloads to an internal HTTP/HTTPS mirror while enforcing pinned SHA-256 + byte-size verification across `windows/amd64`, `linux/amd64`, and `linux/arm64`.
+- **Remote & Manual Binary Upgrade:** `agentctl collector run` polls `GET /v1/agents/self/desired-package` via `UpgradeLoop` + `PackageSyncer` (SHA-256 verify, atomic swap, auto-rollback on startup failure). Operators can also run `agentctl upgrade [--check] [--state-path <path>] [--target-path <path>]`.
 
 ---
 
@@ -61,6 +70,7 @@ To rotate a database/Redis password on one host:
 | `HTTP 409 SECRET_LITERAL_REJECTED` on compile/create | Plaintext secret or `${env:VAR:-default}` fallback detected by `SecretGuard` | Replace with bare `${env:VAR}` reference and provision `VAR` via `agentctl env set VAR` on target hosts |
 | `HTTP 400 TEMPLATE_BUNDLE_CONFLICT` on `instantiate-bundle` | Two selected templates define the same shared extension/processor/exporter with different configs | Align shared component parameters or compile via Composer JSON directly |
 | `MISSING_COMPONENTS` on `compatibility-check` | Target agent's collector binary lacks a required receiver/processor/exporter | Upgrade collector binary or remove unsupported component |
+| `MISSING_ENV_VARS` on `compatibility-check` or rollout skip | Agent `arimms.env_keys` lacks variables referenced by target revision | Run `agentctl env set <KEY>` on the target host and wait ~5s for Supervisor attribute refresh |
 | Cross-OS validation warning (`journald` / `windowseventlog`) | Validator runs on Linux (`fleet-manager` container) while targeting Windows or vice versa | Expected informational diagnostic when valid components exist; full validation runs on target host |
 | Collector log shows `NOAUTH` / `WRONGPASS` / auth failure | Missing or stale `${env:REDIS_PASSWORD}` / `${env:POSTGRES_PASSWORD}` in host `collector.env` | Run `agentctl env list` on the host, set the missing variable with `agentctl env set`, wait ~5s for reload |
 | `agentctl env` or agent startup fails mentioning `collector.env` ACL/permissions | File permissions on `<data_dir>/credentials/collector.env` were widened (e.g., `0644` or Windows `Users:(R)`) | Remove group/world/Users ACEs (`chmod 600` on Linux; `icacls ... /inheritance:r /grant:r ...` on Windows) or recreate via `agentctl env set` |

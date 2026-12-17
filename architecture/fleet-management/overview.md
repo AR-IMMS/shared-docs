@@ -11,7 +11,7 @@ Core is the public control entrypoint and business authorizer. Fleet Management
 Server is the separate AR-IMMS Go service using opamp-go; it owns fleet enrollment,
 credentials, desired Collector configuration, revisions, publications, sessions,
 observed outcomes and fleet execution audit. The official OpenTelemetry OpAMP
-Supervisor v0.160.0 is a different product on the managed host.
+Supervisor v0.165.0 is a different product on the managed host.
 
 | Component | Authority and responsibility |
 |---|---|
@@ -30,7 +30,7 @@ execution audit correlate by operation IDs.
 flowchart LR
     User[Operator] --> Core[Core Backend]
     Core <-->|gRPC mTLS :18083| Fleet[Fleet Management Server]
-    Core <-->|"NATS JetStream FLEET_EVENTS"| Fleet
+    Core <-->|"NATS JetStream FLEET_EVENTS (incl. fleet.audit.>)"| Fleet
     Agent[Telemetry Agent] -->|Enrollment and observations| Fleet
     Agent -->|Provision and contain| Sup[Official OpAMP Supervisor]
     Fleet <-->|Native OpAMP WSS| Sup
@@ -67,12 +67,14 @@ See [C01](../../contracts/internal/fleet-events-and-grpc/enrollment-identity-v1.
 
 ## Cutover and runtime status
 
-Use the [communication contract](../../contracts/internal/fleet-events-and-grpc/communication-config-v1.md) and [contract index](../../contracts/internal/fleet-events-and-grpc/README.md). Core–Fleet synchronous APIs use mTLS gRPC (`:18083`), async enrollment/revocation events use NATS JetStream (`FLEET_EVENTS`), and bulk rollout fan-out uses NATS JetStream (`FLEET_COMMANDS`).
+Use the [communication contract](../../contracts/internal/fleet-events-and-grpc/communication-config-v1.md) and [contract index](../../contracts/internal/fleet-events-and-grpc/README.md). Core–Fleet synchronous APIs use mTLS gRPC (`:18083`), async enrollment/revocation/audit events use NATS JetStream (`FLEET_EVENTS`: `fleet.enrollment.completed`, `fleet.agent.revoked`, `fleet.audit.>`), and wave/bulk rollout fan-out uses NATS JetStream (`FLEET_COMMANDS`).
 
-Agent-managed Windows Exporter, Libre Hardware Monitor and Node Exporter, CLI compatibility, SQLite history, protected secrets and Operations safety remain required. Dependency teardown must respect live/fallback configuration references.
+Multi-replica HA deployments (`deploy/compose.ha.yaml`) set `FLEET_NATS_STREAM_REPLICAS=3` on a 3-node NATS cluster and elect a single background sweeper leader via JetStream KV bucket `fleet_leaders` (key `sweeper`, TTL `20s`). Bulk deployments store per-target rows in a separate `fleet_deployment_targets` MongoDB collection (scaling up to 10,000 Fleet targets with canary/rolling waves and auto-rollback). `otlp-ingress` uses a bounded in-memory verification cache (`OTLP_INGRESS_VERIFY_CACHE_TTL`) with immediate NATS revocation eviction (`OTLP_INGRESS_NATS_URL`).
+
+Agent-managed Windows Exporter, Libre Hardware Monitor and Node Exporter, CLI compatibility, SQLite history, protected secrets, `linux/arm64` artifacts, air-gapped mirror bootstrap (`--artifact-base-url`), `agentctl upgrade`, and Operations safety remain required. Dependency teardown must respect live/fallback configuration references.
 
 See the [verification matrix](../../integration/fleet-management/verification-matrix.md) for current integration evidence.
 
 ## Proposed and open work
 
-OPEN items include credential rotation, authorized UID replacement, multi-fragment composition, and future reporting/retention policy. Resolve them in C01–C04, not in this overview. Native OpAMP Collector restart (`OperationsService/RestartCollector`) is implemented for live Supervisor sessions.
+Batch 1 & Batch 2 delivered OTLP credential rotation, centralized `fleet.audit.>` hash-chained audit logs, canary/rolling scheduled deployments, Policy priority + CEL selectors, `arimms.env_keys` 3-layer pre-flight, `linux/arm64`, air-gapped mirror support, and OIDC PKCE SSO. Remaining deferred/open scope includes `target_query`, `atomic_all` rollback, custom `remediation_script`, SAML 2.0 XML, and Batch 3 governance/SLO features. Resolve wire changes in C01–C04, not in this overview. Native OpAMP Collector restart (`OperationsService/RestartCollector`) is implemented for live Supervisor sessions.

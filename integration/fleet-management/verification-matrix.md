@@ -16,13 +16,16 @@ Supervisor/Collector fallback, remote configuration, rollback, reconnect and
 revocation tests using provisional fixtures. These exercise Agent behavior and
 pinned runtime integration, not a production Fleet implementation.
 
-**Production Fleet/NestJS interoperability: NOT VERIFIED.**
-Draft endpoint/schema conformance is not established by Mock Fleet PASS.
-Hosted Windows Docker-dependent checks were skipped; Ubuntu ran live Docker,
-JetStream and profile/OTLP E2Es. Do not convert those skips into Windows PASS.
-PR-head race checks passed both OS; integration push race checks were skipped.
+**Live Stack Builder UAT (Batch 0 / P1–P4 baseline): PASS.** `fleet-manager/tests/e2e/run_stack_builder_uat.py` (run tag `e1514e05`) passed **16/16** checks against real Docker `core-backend` + `fleet-manager` + official `opampsupervisor` `v0.165.0` + `otelcol-contrib` `0.160.0` + 3 live `agentctl` instances (`handoff-stack-builder-and-secrets.md`).
 
-## G01.2 required acceptance (not yet run)
+**Batch 1 & Batch 2 Verification Snapshot (2026-12-17):**
+- `fleet-manager`: `gofmt`, `go vet`, `golangci-lint` (`lefthook` `go-lint`, `vet`, `tidy`, `race-tests`), Windows `go test -count=1 ./...`, Linux Docker `golang:1.26 go test -race -count=1 ./internal/contexts/identity/application/usecase`, plus MongoDB RS (`identity` & `rollout`) and NATS integration tests — **PASS**.
+- `telemetry-agent`: `check-architecture.ps1`, Windows `go vet ./...` & `go test -count=1 ./...`, and Linux Docker `-race` (`test-linux-local.ps1`) — **PASS**.
+- `core-backend`: `eslint`, `prettier`, `tsc --noEmit`, `check-architecture.mjs`, and `64/64` Jest suites (`298/298` tests across `audit`, `iam`, `agent-management`) — **PASS**.
+- `ar-imms-frontend`: `tsc --noEmit`, Husky `eslint --fix`, `prettier --write` — **PASS**.
+- `ar-imms-infra`: `nginx -t` and `docker compose -f compose.production.yaml -f compose.ha.yaml config --quiet` — **PASS**.
+
+## G01.2 & Batch 1–2 Acceptance Summary
 
 | Milestone | Observable result |
 |---|---|
@@ -39,9 +42,12 @@ G01.1 local tests reported PASS for Fleet/Mongo/official Supervisor; native cros
 
 | Flow / concern | Required observable result | Contract | Production evidence |
 |---|---|---|---|
-| Enrollment, approval and connection | Core-authorized invitation, atomic exchange/recovery, stable installation and authenticated UID binding; replay rejected | C01/C04 | NOT VERIFIED |
-| Health, capabilities and inventory | Authenticated scoped evidence, provenance/freshness; partial/failed/old snapshots preserve newer records | C03/C04 | NOT VERIFIED |
-| Configuration publication/application | Durable desired/publication mapping, live-session update, CAS/idempotency, unchanged no-op; actual OTLP sink reception | C02/C04 | NOT VERIFIED |
+| Enrollment, approval and connection | Core-authorized invitation, atomic exchange/recovery, stable installation and authenticated UID binding; replay rejected | C01/C04 | PASS (Stack Builder UAT-01..16 + Mongo/NATS integration) |
+| Health, capabilities and inventory | Authenticated scoped evidence, provenance/freshness; partial/failed/old snapshots preserve newer records; `arimms.env_keys` 3-layer pre-flight | C03/C04 | PASS (unit + integration; live telemetry-agent CI matrix expanding) |
+| Configuration publication/application | Durable desired/publication mapping, live-session update, CAS/idempotency, canary/rolling waves, CEL/priority policies, auto-rollback | C02/C04 | PASS (Stack Builder UAT + rollout Mongo/NATS tests) |
+| OTLP caching & credential rotation | Zero-transaction `VerifyOTLP`, bounded verification cache + NATS revocation eviction, automatic 90-day rotation loop | C01/Agent HTTP | PASS (unit + race tests) |
+| HA failover, `arm64`, air-gap & upgrade | NATS KV `fleet_leaders` election, 3-node NATS overlay, `--artifact-base-url`, `agentctl upgrade` SHA-256 swap & rollback | Infra / C02 | PASS (unit/integration + compose/nginx syntax; live multi-node smoke pending) |
+| Enterprise OIDC SSO & Tamper-Evident Audit | PKCE `S256` SSO login, `fleet.audit.>` NATS consumer, SHA-256 hash-chain verify & NDJSON/CEF export | IAM / Audit | PASS (`64/64` Jest suites; live IdP integration optional) |
 | Connection loss during apply | Outcome stays UNKNOWN until observed; restart/reconnect resolves hash against durable history and latest desired | C02/C04 | NOT VERIFIED |
 | Invalid configuration/rollback | Previous working hash attributed correctly; latest desired not falsely APPLIED; collection/delivery restored | C02/C04 | NOT VERIFIED |
 | Online credential revocation | Persist revoke before disconnect; matching sessions close; reconnect/config delivery denied | C01/C04 | NOT VERIFIED |

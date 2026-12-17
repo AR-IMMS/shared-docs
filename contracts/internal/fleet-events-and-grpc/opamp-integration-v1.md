@@ -5,7 +5,7 @@
 **Status:** Architecture boundary **ACCEPTED**, pinned-runtime and mapping details **PROPOSED / TEST REQUIRED**.  
 **Protocol:** Unmodified native **OpAMP** over WSS (upstream spec); not an AR-IMMS REST/JSON protocol.  
 **Server:** AR-IMMS **Fleet Management Server**, our Go product using `opamp-go`; central fleet policy/persistence/session owner.  
-**Client:** **Official OpenTelemetry OpAMP Supervisor**, upstream executable pinned `cmd/opampsupervisor/v0.160.0`; per-host Collector process/config executor.  
+**Client:** **Official OpenTelemetry OpAMP Supervisor**, upstream executable pinned `cmd/opampsupervisor/v0.165.0` (with baseline notes from `v0.160.0` verification); per-host Collector process/config executor.  
 **Do not conflate** with the Agent repository's transitional `internal/opampserver` adapter or legacy Agent Collector process supervisor.
 
 ## Wire-profile ownership
@@ -18,25 +18,27 @@
 | Desired Collector policy | Durable revision + published hash | Receive remote config | No second fleet-authoritative native writer |
 | Config apply/rollback | Attribute observed hash/status | Merge/apply/restart Collector; automatic startup rollback | Startup/fallback provisioning, local evidence and process containment |
 | Effective config/health/capabilities | Consume/report only what pinned Supervisor actually sends | Report when enabled/supported | Keep own product health and inventory distinct |
-| Restart Collector command | Explicitly deferred baseline | Supported upstream but **disabled by default** in current AR-IMMS config | Does not repurpose OpAMP restart for host/container Operations |
-| Collector packages/update | Do not advertise | Not fully implemented in pinned release | Artifact bootstrap/OS upgrade remain local responsibility |
+| Restart Collector command | Implemented via `OperationsService/RestartCollector` (`CommandType_Restart`) | Enabled for Collector lifecycle restarts | Does not repurpose OpAMP restart for host/container Operations |
+| Custom messages (`io.arimms.*`) | `OperationsService` (`io.arimms.snapshot.v1`, `io.arimms.diagnostics.v1`) | Delivers live pipeline snapshots & diagnostics | Keeps NATS Host Operations strictly separate |
+| Env readiness metadata | Reads `arimms.env_keys` into `ConfiguredEnvKeys` for 3-layer pre-flight | Reports `non_identifying_attributes["arimms.env_keys"]` | Publishes sorted `collector.env` key names only (max 4096 bytes, excludes `OTEL_GATEWAY_ENDPOINT` & `AR_IMMS_*`; never values) |
+| Collector packages/update | Serves `GET /v1/agents/self/desired-package` over Agent HTTP | Managed by `PackageSyncer` + `UpgradeLoop` | Downloads verified SHA-256 package via `PackageSyncer` (with rollback) and `agentctl upgrade` |
 
-## Pinned v0.160.0 capability profile
+## Pinned v0.165.0 capability profile
 
-Based on provided P0 audit at `c9597df`; **not a new live test**:
+Updated from initial P0 audit (`c9597df`, `v0.160.0`) with live Batch 1 & Batch 2 implementation:
 
 | Capability | Upstream pinned default | AR-IMMS generated config | Baseline decision |
 |---|---|---|---|
 | `accepts_remote_config` | false | true | Required |
 | `reports_remote_config` | false | true | Required |
 | `reports_effective_config` | true | omitted (default applies) | Optional evidence; runtime payload unverified |
-| `accepts_restart_command` | false | omitted/disabled | Explicitly disabled |
+| `accepts_restart_command` | false | true | Enabled for `OperationsService/RestartCollector` |
 | Own metrics | true | omitted | No implied Fleet ingestion |
 | Own logs/traces | false | omitted | Disabled |
-| Health reporting | true | omitted | Do not equate with Collector/OTLP delivery |
+| Health reporting | true | true | Drives pre-flight and wave auto-pause/auto-rollback health gates |
 | Startup fallback | supported, configured | local Collector config | Required, scoped to tested behavior |
-| Automatic config rollback | false | true | Required; exact failure cases need tests |
-| Package/binary updates | incomplete/unsupported | not configured | Deferred |
+| Automatic config rollback | false | true | Required; exact failure cases tested |
+| Package/binary updates | incomplete/unsupported | Agent HTTP channel + `PackageSyncer` | Implemented via `GET /v1/agents/self/desired-package` + `agentctl upgrade` (not native OpAMP Packages) |
 
 Exact pinned source references:
 - [Supervisor README](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/cmd/opampsupervisor/v0.160.0/cmd/opampsupervisor)

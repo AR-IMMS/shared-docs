@@ -9,13 +9,14 @@
 
 All asynchronous cross-service Fleet events and bulk rollout reconciliation commands run over **NATS JetStream** (replacing HTTP callbacks and durable workflow callbacks).
 
-| Stream / Subject | Retention & Storage | Limits & Deduplication | Producer → Consumer |
+| Stream / Subject / KV | Retention & Storage | Limits & Deduplication | Producer → Consumer |
 |---|---|---|---|
-| `FLEET_EVENTS` (`fleet.enrollment.completed`, `fleet.agent.revoked`) | `LimitsPolicy`, `FileStorage`, `DiscardOld`, `num_replicas: 1` | `max_age: 7d` (`604800s`), `max_bytes: 256MiB` (`268435456`), `duplicate_window: 2m`, `Nats-Msg-Id` deduplication | Bidirectional between Fleet Manager and Core Backend |
-| `FLEET_COMMANDS` (`fleet.rollout.reconcile.>`) | `WorkQueuePolicy`, `FileStorage`, `num_replicas: 1` | `max_age: 24h`, `max_bytes: 256MiB` (`268435456`), `duplicate_window: 2m`, `Nats-Msg-Id: dep-<deployment_id>-<agent_id>` | Fleet `DeploymentDispatcher` → Fleet `DeploymentWorkerPool` (8 workers) |
+| `FLEET_EVENTS` (`fleet.enrollment.completed`, `fleet.agent.revoked`, `fleet.audit.>`) | `LimitsPolicy`, `FileStorage`, `DiscardOld`, `num_replicas: FLEET_NATS_STREAM_REPLICAS` (`1..5`, default `1`) | `max_age: 7d` (`604800s`), `max_bytes: 256MiB` (`268435456`), `duplicate_window: 2m`, `Nats-Msg-Id` deduplication | Bidirectional between Fleet Manager and Core Backend |
+| `FLEET_COMMANDS` (`fleet.rollout.reconcile.>`) | `WorkQueuePolicy`, `FileStorage`, `num_replicas: FLEET_NATS_STREAM_REPLICAS` (`1..5`, default `1`) | `max_age: 24h`, `max_bytes: 256MiB` (`268435456`), `duplicate_window: 2m`, `Nats-Msg-Id: dep-<deployment_id>-<agent_id>` | Fleet `DeploymentDispatcher` → Fleet `DeploymentWorkerPool` (8 workers) |
+| NATS KV `fleet_leaders` (key `sweeper`) | JetStream Key-Value bucket | TTL `20s`, renew every `8s`, CAS `Create`/`Update` | Fleet Manager multi-replica background sweeper election |
 | NATS Core `fleet.conn.<agent_id>.cmd` | Ephemeral NATS Core pub/sub | No stream persistence | Fleet API/worker replica → Fleet replica holding active OpAMP WebSocket |
 
-Both `fleet-manager` (`internal/platform/nats/client.go`) and `core-backend` (`src/platform/nats/nats-jetstream.service.ts`) idempotently reconcile `FLEET_EVENTS` on startup with `LimitsPolicy`, `FileStorage`, `DiscardOld`, `max_age = 7d`, `max_bytes = 256MiB`, and `duplicate_window = 2m`.
+Both `fleet-manager` (`internal/platform/nats/client.go`) and `core-backend` (`src/platform/nats/nats-jetstream.service.ts`) idempotently reconcile `FLEET_EVENTS` on startup with `LimitsPolicy`, `FileStorage`, `DiscardOld`, `max_age = 7d`, `max_bytes = 256MiB`, and `duplicate_window = 2m`. In HA deployments (`deploy/compose.ha.yaml`), set `FLEET_NATS_STREAM_REPLICAS=3`.
 
 ---
 
@@ -132,3 +133,10 @@ Fleet's `RevocationConsumer` accepts either the nested `payload` envelope above 
   }
   ```
 - **Worker Pool:** `DeploymentWorkerPool` (`fleet-rollout-workers`, 8 concurrent workers) executes each target reconciliation against `AgentReconcilerUseCase`, transitioning targets from `QUEUED` to `DISPATCHED` or `SKIPPED`.
+
+---
+
+## 5. `fleet.audit.>` (Fleet → Core)
+
+- **Producer:** `fleet-manager` publishes background operational audit events (drift healed, deployment wave advanced/paused/auto-rolled-back, OTLP credential rotated) onto `fleet.audit.<action>` with idempotent `Nats-Msg-Id = event_id`.
+- **Consumer:** `core-backend` `FleetAuditNatsConsumer` (`src/modules/audit/infrastructure/nats/fleet-audit-nats.consumer.ts`) subscribes to `fleet.audit.>` on `FLEET_EVENTS` and appends records idempotently into `audit_records` with sequential SHA-256 hash-chaining (`chainSeq`, `prevHash`, `entryHash`).

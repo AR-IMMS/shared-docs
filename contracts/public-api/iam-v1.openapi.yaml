@@ -12,9 +12,10 @@ info:
     `{data, meta}` envelope and Problem Details errors. Keep this shared copy
     synchronized with the source contract and IAM controllers.
 
-    Native clients use JSON access and refresh tokens. The browser Dashboard
-    uses a JSON access token and an HttpOnly refresh cookie on the dedicated
-    `/auth/browser/*` routes. Browser authentication is deployment-independent
+    Native clients use JSON access and refresh tokens. Enterprise OIDC PKCE SSO
+    routes under `/auth/sso/*` also exchange external authorization codes for
+    native token sets. The browser Dashboard uses a JSON access token and an
+    HttpOnly refresh cookie on the dedicated `/auth/browser/*` routes. Browser authentication is deployment-independent
     at the application layer. Same-origin deployment through a reverse proxy
     is the preferred production topology. Configured cross-origin, same-site
     deployment is supported. Cross-site deployment requires additional browser
@@ -126,6 +127,87 @@ paths:
           description: Current session revoked.
         '401':
           $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
+
+  /api/v1/auth/sso/providers:
+    get:
+      security: []
+      operationId: listSsoProviders
+      summary: List configured enterprise OIDC SSO providers
+      tags: [SSO Authentication]
+      responses:
+        '200':
+          description: Enabled OIDC identity providers.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/IamSingleResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SsoProviderListResult'
+
+  /api/v1/auth/sso/oidc/{providerId}/start:
+    get:
+      security: []
+      operationId: startOidcSso
+      summary: Generate an OIDC PKCE S256 authorization URL and single-use state
+      tags: [SSO Authentication]
+      parameters:
+        - $ref: '#/components/parameters/SsoProviderId'
+      responses:
+        '200':
+          description: Authorization redirect URL and anti-CSRF state generated.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/IamSingleResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/OidcStartResult'
+        '404':
+          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/auth/sso/oidc/{providerId}/callback:
+    post:
+      security: []
+      operationId: completeOidcSsoCallback
+      summary: Exchange an OIDC authorization code with PKCE verifier for AR-IMMS session tokens
+      tags: [SSO Authentication]
+      parameters:
+        - $ref: '#/components/parameters/SsoProviderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OidcCallbackRequest'
+      responses:
+        '200':
+          description: OIDC authentication succeeded.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/IamSingleResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/NativeTokenSet'
+        '400':
+          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem'
 
   /api/v1/auth/browser/login:
     post:
@@ -943,6 +1025,14 @@ components:
       schema:
         type: string
         format: uri
+    SsoProviderId:
+      name: providerId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
 
   headers:
     NoStore:
@@ -993,6 +1083,51 @@ components:
           type: string
           minLength: 1
           writeOnly: true
+
+    SsoProviderItem:
+      type: object
+      additionalProperties: false
+      required: [id, display_name]
+      properties:
+        id:
+          type: string
+        display_name:
+          type: string
+
+    SsoProviderListResult:
+      type: object
+      additionalProperties: false
+      required: [providers]
+      properties:
+        providers:
+          type: array
+          items:
+            $ref: '#/components/schemas/SsoProviderItem'
+
+    OidcStartResult:
+      type: object
+      additionalProperties: false
+      required: [authorization_url, state]
+      properties:
+        authorization_url:
+          type: string
+          format: uri
+        state:
+          type: string
+
+    OidcCallbackRequest:
+      type: object
+      additionalProperties: false
+      required: [code, state]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 2048
+        state:
+          type: string
+          minLength: 1
+          maxLength: 512
 
     NativeRefreshRequest:
       type: object
