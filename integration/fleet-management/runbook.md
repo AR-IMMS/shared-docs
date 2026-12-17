@@ -2,6 +2,8 @@
 
 Operational guide for deploying, configuring, rotating secrets, and troubleshooting **AR-IMMS Fleet Management** (`core-backend`, `fleet-manager`, `otlp-ingress`, and `telemetry-agent`).
 
+> **Cloud Deployment (OVH + Coolify + Tailscale):** Follow [Cloud Telemetry Monitoring Onboarding & Environment Guide](./cloud-monitoring-onboarding.md) for Coolify environment variables, PKI Tailscale SAN setup, and Linux/Windows host onboarding.
+
 ---
 
 ## 1. Service & Port Map (Local / Standard Topology)
