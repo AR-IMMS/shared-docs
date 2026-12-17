@@ -59,3 +59,4 @@ Read the guides in order (`00` → `04`), and generate TypeScript clients **only
   - [04 — Ticket Management](business/04-ticket-management.md)
   - [05 — Incident, Maintenance, AI & AR](business/05-incident-maintenance-ai-ar.md)
 - [AI Coding Policy](engineering/AI_CODING_POLICY.md)
+- [Cross-Repo Pending Issues & Backlog Index](issues/README.md) — Categorized pending enhancements (`Batch 3`) and deferred contract items
