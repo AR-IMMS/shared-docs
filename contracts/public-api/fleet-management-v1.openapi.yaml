@@ -698,7 +698,7 @@ paths:
       tags:
         - Operations
       operationId: getFleetOperation
-      summary: Read a collector restart operation status
+      summary: Read a collector restart or binary upgrade operation status
       x-required-permissions:
         - fleet:read
       parameters:
@@ -737,7 +737,9 @@ paths:
                         type: string
                       type:
                         type: string
-                        const: COLLECTOR_RESTART
+                        enum:
+                          - COLLECTOR_RESTART
+                          - BINARY_UPGRADE
                       agent_id:
                         type: string
                       target:
@@ -774,6 +776,25 @@ paths:
                               message:
                                 type: string
                           - type: 'null'
+                      upgrade:
+                        type: object
+                        required:
+                          - package_name
+                          - target_version
+                          - rolled_back
+                        properties:
+                          package_name:
+                            type: string
+                          previous_version:
+                            type: string
+                          target_version:
+                            type: string
+                          new_version:
+                            type: string
+                          package_status:
+                            type: string
+                          rolled_back:
+                            type: boolean
                   meta:
                     $ref: '#/components/schemas/Meta'
         '400':
@@ -2575,7 +2596,8 @@ paths:
       tags:
         - Operations & Diagnostics
       operationId: restartFleetCollector
-      summary: Trigger verified native OpAMP Collector restart
+      summary: Trigger verified native OpAMP Collector restart or Mode B ar-imms-otelcol binary upgrade
+      description: "Triggers a Collector restart (`COLLECTOR_RESTART`) or, when `upgrade_binary` is true with `target_version`, queues a Phase 1 Mode B single-agent `ar-imms-otelcol` binary upgrade (`BINARY_UPGRADE`) using a short-lived SigV4 pre-signed artifact URL. `host_reboot: true` remains deferred (`501`)."
       x-required-permissions:
         - fleet:ops:execute
       parameters:
@@ -2640,6 +2662,23 @@ paths:
                         format: date-time
                       last_error:
                         type: string
+                      operation_type:
+                        type: string
+                        enum:
+                          - COLLECTOR_RESTART
+                          - BINARY_UPGRADE
+                      package_name:
+                        type: string
+                      previous_version:
+                        type: string
+                      target_version:
+                        type: string
+                      new_version:
+                        type: string
+                      package_status:
+                        type: string
+                      rolled_back:
+                        type: boolean
                   meta:
                     $ref: '#/components/schemas/Meta'
         '400':

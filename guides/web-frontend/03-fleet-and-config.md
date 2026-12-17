@@ -48,7 +48,7 @@ Conceptual industry benchmarks (for domain workflow clarity only):
 | **Assignment** | `fleet-manager` (`rollout`) | One document per `agent_id` scoped to current `enrollment_id`; tracks ownership (`managed_by`: `MANUAL \| POLICY`, `owner_id`), hashes (`desired_hash`, `reported_hash`, `effective_hash`), `state` (`PENDING \| CONVERGED \| ERROR`), and `previous_revision_id`. |
 | **Deployment** | `fleet-manager` (`rollout`) | Immutable bulk rollout target snapshot (`fleet_deployment_targets` collection; max 10,000 in Fleet domain, 1,000 per Core public DTO), supporting `strategy` (`immediate \| canary \| rolling`), `canary_percent`, `wave_size`, `failure_threshold_percent`, `scheduled_at`, `auto_rollback`, asynchronous fan-out via NATS JetStream `FLEET_COMMANDS` (`DeploymentWorkerPool`), and per-target `wave_index` + convergence state. |
 | **Policy** | `fleet-manager` (`rollout`) | Named selector (`Record<string, string>` and/or `selector_cel`, max 512 chars on `os`, `arch`, `env`, `hostname`, `tags`) with `priority` (`-1000..10000`), `desired_revision_id`, and `enabled`. |
-| **Operation** | `fleet-manager` / `core-backend` | Tracked async Collector restart operation (`COLLECTOR_RESTART`, UUIDv4 `operation_id`) polled via `GET /api/v1/fleet/operations/:operationId`. |
+| **Operation** | `fleet-manager` / `core-backend` | Tracked async Collector restart or Mode B `ar-imms-otelcol` binary upgrade operation (`COLLECTOR_RESTART \| BINARY_UPGRADE`, UUIDv4 `operation_id`) polled via `GET /api/v1/fleet/operations/:operationId`. |
 
 ---
 
@@ -90,7 +90,7 @@ stateDiagram-v2
 - **Bulk Deployment `status`:** `SCHEDULED` (waiting for `scheduled_at`), `IN_PROGRESS` (active `current_wave` running or targets `PENDING`), `PAUSED` (error rate exceeded `failure_threshold_percent`), `ROLLED_BACK` (auto-rollback reverted applied targets when `auto_rollback: true`), `COMPLETED_WITH_FAILURES`, or `COMPLETED`.
   - Per-target `state`: `QUEUED` | `DISPATCHED` | `SKIPPED` (`skip_reason`: `OWNED_BY_MANUAL` | `AGENT_NOT_FOUND_OR_REVOKED` | `INCOMPATIBLE_RUNTIME` | `MISSING_ENV_VARS`), plus `wave_index` (`0` for Canary, `1..K` for rolling waves).
   - Per-target `assignment_state` (joined from live `Assignment` for `DISPATCHED` targets): `PENDING` | `CONVERGED` | `ERROR`.
-- **Collector Restart `status`:** `PENDING` → `VERIFIED_HEALTHY` (Supervisor reconnects/reports new `StartTimeUnixNano != PreviousStartTimeUnixNano` AND `Healthy == true` within 30s) or `FAILED`. Repeated calls within 60s return `409` (`RESTART_COOLDOWN`).
+- **Collector Restart & Binary Upgrade `status`:** `PENDING` → `VERIFIED_HEALTHY` (Supervisor reconnects/reports new `StartTimeUnixNano != PreviousStartTimeUnixNano` AND `Healthy == true`; `30s` window / `60s` `RESTART_COOLDOWN` for restarts, `180s` window / `120s` cooldown for `BINARY_UPGRADE`) or `FAILED`. Mode B upgrades also track `package_status` (`PENDING` → `DOWNLOADING` → `INSTALLING` → `INSTALLED` \| `INSTALL_FAILED`) and `rolled_back` (`boolean`).
 
 #### D. Asset-Agent Lifecycle Projection & Outbox Revocation
 
@@ -250,8 +250,9 @@ stateDiagram-v2
 2. **`POST /api/v1/fleet/preview`** (`fleet:ops:execute`) → `200 OK`
 3. **`GET /api/v1/fleet/agents/:agentId/diagnostics`** (`fleet:read`) → `200 OK` (`start_time_unix_nano` and `status_time_unix_nano` are strings)
 4. **`POST /api/v1/fleet/agents/:agentId/restart`** (`fleet:ops:execute`, header `Idempotency-Key` UUIDv4/ULID) → `202 Accepted`, `Location: /api/v1/fleet/operations/{operation_id}`
+   - Pass `{ upgrade_binary: true, target_version }` to initiate a Phase 1 Mode B single-agent `ar-imms-otelcol` binary upgrade (response adds `operation_type: "BINARY_UPGRADE"`, `package_name`, `target_version`, `package_status`, etc.). `host_reboot: true` remains `501`.
 5. **`GET /api/v1/fleet/operations/:operationId`** (`fleet:read`)
-   - Polls `COLLECTOR_RESTART` operations (`200 OK`): `{ "operation_id", "type": "COLLECTOR_RESTART", "agent_id", "target": { "type": "AGENT", "id" }, "status", "previous_start_time", "new_start_time", "requested_at", "completed_at": string | null, "error": { "message": string } | null }`.
+   - Polls `COLLECTOR_RESTART` or `BINARY_UPGRADE` operations (`200 OK`): `{ "operation_id", "type": "COLLECTOR_RESTART" | "BINARY_UPGRADE", "agent_id", "target": { "type": "AGENT", "id" }, "status", "previous_start_time", "new_start_time", "requested_at", "completed_at": string | null, "error": { "message": string } | null, "upgrade"?: { "package_name", "previous_version"?, "target_version", "new_version"?, "package_status"?, "rolled_back" } }`.
 6. **`GET /api/v1/fleet/audit-events`** & **`GET /api/v1/fleet/agents/:agentId/audit-events`** (`fleet:read`)
    - `GET /api/v1/fleet/audit-events` also supports `limit` (`1..100`), `verify_hash_chain=true` (returns `{ valid, checked_count, broken_at_seq?, broken_event_id?, latest_seq?, latest_hash? }`), and `export=ndjson|cef` (downloads raw `fleet-audit-events.ndjson` or `fleet-audit-events.cef`).
 

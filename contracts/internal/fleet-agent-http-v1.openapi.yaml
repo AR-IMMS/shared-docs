@@ -5,7 +5,7 @@ info:
   description: |
     Describes the Fleet Manager HTTP routes retained in this build:
     - Always mounted: `/health/live` and `/health/ready`
-    - Mounted when `FLEET_ENROLLMENT_ENABLED=true`: `/v1/enrollment/exchanges`, `/v1/enrollment/recoveries`, `/v1/credentials/rotate`, and `/v1/agents/self/desired-package`
+    - Mounted when `FLEET_ENROLLMENT_ENABLED=true`: `/v1/enrollment/exchanges`, `/v1/enrollment/recoveries`, `/v1/credentials/rotate`, `/v1/agents/self/desired-package`, and `/v1/agents/self/package-status`
     - Mounted when `FLEET_ENROLLMENT_ENABLED=true` and `FLEET_OTLP_INGRESS_CLIENT_CN` is set: `/internal/v1/otlp/credentials/introspect`
     - Mounted when `FLEET_API_DOCS_ENABLED=true`: `/openapi.yaml`, `/docs`, and `/docs/*`
 
@@ -179,6 +179,29 @@ paths:
             Cache-Control: { $ref: '#/components/headers/NoStore' }
         '401': { $ref: '#/components/responses/NoStoreProblem' }
         '503': { $ref: '#/components/responses/NoStoreProblem' }
+  /v1/agents/self/package-status:
+    post:
+      tags: [Agent Lifecycle (Agent HTTP)]
+      summary: Report Mode B binary upgrade progress or outcome for the authenticated Agent
+      description: Requires a valid OpAMP bearer token (`opamp.connect`). Used by `agentctl` UpgradeLoop to report `DOWNLOADING`, `INSTALLING`, `INSTALLED`, or `INSTALL_FAILED` (including rollback outcome).
+      security: [{ OpAMPBearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PackageStatusRequest' }
+      responses:
+        '204':
+          description: Package status recorded
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+        '400': { $ref: '#/components/responses/NoStoreProblem' }
+        '401': { $ref: '#/components/responses/NoStoreProblem' }
+        '404': { $ref: '#/components/responses/NoStoreProblem' }
+        '503': { $ref: '#/components/responses/NoStoreProblem' }
   /internal/v1/otlp/credentials/introspect:
     post:
       tags: [OTLP Ingress Introspection]
@@ -309,10 +332,23 @@ components:
       required: [schema_version, package_name, version, download_url, sha256]
       properties:
         schema_version: { type: integer, const: 1 }
+        operation_id: { type: string }
         package_name: { type: string }
         version: { type: string }
         download_url: { type: string, format: uri }
         sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        size_bytes: { type: integer, format: int64, minimum: 0 }
+    PackageStatusRequest:
+      type: object
+      required: [operation_id, status]
+      properties:
+        operation_id: { type: string, minLength: 1 }
+        package_name: { type: string, maxLength: 64 }
+        status: { type: string, enum: [DOWNLOADING, INSTALLING, INSTALLED, INSTALL_FAILED] }
+        agent_has_version: { type: string, maxLength: 64 }
+        agent_has_hash: { type: string, maxLength: 64 }
+        error_message: { type: string, maxLength: 1024 }
+        rolled_back: { type: boolean }
     OTLPIntrospectionResponse:
       type: object
       required: [schema_version, active]
