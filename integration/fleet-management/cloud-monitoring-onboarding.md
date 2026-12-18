@@ -55,11 +55,11 @@ flowchart LR
 |---|---|---|
 | **Tailscale Plane** | `TAILSCALE_BIND_ADDRESS` | OVH host Tailscale IPv4 (binds `:28081`, `:28082`, `:14319`) |
 | | `FLEET_OPAMP_ENDPOINT` | `wss://<OVH-TAILSCALE-HOST>:28082/v1/opamp` |
-| | `OTLP_INGRESS_GATEWAY_ORIGIN` | `http://<OVH-TAILSCALE-IP>:4318` (targets `otel-gateway`) |
+| | `OTLP_INGRESS_GATEWAY_ORIGIN` | `http://otel-gateway:4318` (with Coolify **Connect to Predefined Network** enabled on both Backend & Observability stacks; or `http://<OVH-TAILSCALE-IP>:4318`) |
 | **Bootstrap Links** | `FLEET_BOOTSTRAP_PUBLIC_ORIGIN` | Public HTTPS Fleet/bootstrap origin (`https://<OVH-TAILSCALE-HOST>:28081`) |
-| | `FLEET_BOOTSTRAP_CORE_ORIGIN` | Public HTTPS Core origin (`https://<CORE-DOMAIN>`) |
+| | `FLEET_BOOTSTRAP_CORE_ORIGIN` | Optional override for Core API origin (defaults to request `Host` + `X-Forwarded-Proto`) |
 | | `FLEET_BOOTSTRAP_OTLP_ENDPOINT` | `https://<OVH-TAILSCALE-HOST>:14319` |
-| | `FLEET_BOOTSTRAP_AGENT_VERSION` | Agent release tag for one-liner installers (default `v0.2.1`) |
+| | `FLEET_BOOTSTRAP_AGENT_VERSION` | Agent release tag for one-liner installers (default `v0.2.2`) |
 | **Databases** | `CORE_MONGODB_URI` / `FLEET_MONGODB_URI` | Atlas SRV URIs for `ar_imms_core` and `ar_imms_fleet` |
 | **IAM & Crypto** | `IAM_BROWSER_ALLOWED_ORIGINS` | Comma-separated exact HTTPS frontend origins |
 | | `IAM_BROWSER_CSRF_SECRET` | Random secret (`>= 32` chars) |
@@ -86,6 +86,8 @@ flowchart LR
 | `TAILSCALE_BIND_ADDRESS` | OVH Tailscale IPv4 (binds Grafana on `:13000`) |
 | `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` | Grafana admin credentials (default user `admin`) |
 | `PROMETHEUS_RETENTION` | Retention window (default `15d`) |
+| `CORE_ALERT_WEBHOOK_URL` | `http://core-backend:8080/api/v1/monitoring/alerts/grafana` (via Coolify predefined network) |
+| `MONITORING_GRAFANA_WEBHOOK_TOKEN` | Bearer token matching Backend's `MONITORING_GRAFANA_WEBHOOK_TOKEN` for alert webhook auth |
 
 ---
 
@@ -188,9 +190,18 @@ $env:AR_IMMS_FLEET_INVITATION_TOKEN = "<INVITATION_TOKEN>"
 > **Linux `arm64` note:** If deploying on `linux/arm64` where the Collector SHA-256 is not pre-pinned in `linux_collector_release.json`, export `AR_IMMS_COLLECTOR_ARM64_SHA256` (and optionally `AR_IMMS_ARTIFACT_BASE_URL` for internal mirrors) before `agentctl install`.
 
 #### Option B — Core Bootstrap One-Liner
-When `FLEET_BOOTSTRAP_*` variables are configured in Coolify:
-- **Linux:** `curl -fsSL "https://<CORE-DOMAIN>/api/v1/fleet/bootstrap/install.sh" | sudo bash -s -- --token "<INVITATION_TOKEN>" --fleet-url "https://<OVH-TAILSCALE-HOST>:28081" --opamp-url "wss://<OVH-TAILSCALE-HOST>:28082/v1/opamp" --fleet-ca-file "/etc/ar-imms/certs/fleet-root.crt" --env prod --host-tag role=cloud-node`
-- **Windows:** Load `irm "https://<CORE-DOMAIN>/api/v1/fleet/bootstrap/install.ps1" | iex`, then invoke `Install-ArImmsAgent -Token "<INVITATION_TOKEN>" -FleetUrl "https://<OVH-TAILSCALE-HOST>:28081" -OpampUrl "wss://<OVH-TAILSCALE-HOST>:28082/v1/opamp" -GatewayEndpoint "https://<OVH-TAILSCALE-HOST>:14319" -FleetCaFile "C:\ProgramData\AR-IMMS\certs\fleet-root.crt" -IngressCaFile "C:\ProgramData\AR-IMMS\certs\ingress-root.crt" -Env prod -HostTag @("role=cloud-node")`.
+When `FLEET_BOOTSTRAP_*` variables are configured in Coolify (`install.ps1` / `install.sh` automatically fetch both public Root CAs, download & SHA-256-verify `agentctl`, run `install` with `--opamp-credential-source fleet`, and run `enroll --provision-supervisor`):
+- **Linux:**
+  ```bash
+  export AR_IMMS_FLEET_INVITATION_TOKEN="<INVITATION_TOKEN>"
+  curl -fsSL "https://<CORE-DOMAIN>/api/v1/fleet/bootstrap/install.sh" | sudo -E bash
+  ```
+- **Windows (Administrator PowerShell):**
+  ```powershell
+  $env:AR_IMMS_FLEET_INVITATION_TOKEN = "<INVITATION_TOKEN>"
+  irm "https://<CORE-DOMAIN>/api/v1/fleet/bootstrap/install.ps1" | iex
+  ```
+- `agentctl enroll --provision-supervisor` automatically restarts the installed Agent OS service so `opampsupervisor` connects right away.
 
 ### Step 6: Per-Host Secrets, Monitoring Rollout & Cloud Verification
 1. **Provision host secrets locally (never in revisions):**
@@ -200,8 +211,8 @@ When `FLEET_BOOTSTRAP_*` variables are configured in Coolify:
    ```
    `opampsupervisor` reloads within 5 seconds and publishes key names under `arimms.env_keys`.
 2. **Verify agent online:** `GET https://<CORE-DOMAIN>/api/v1/fleet/agents` shows `status: ONLINE` and runtime `os`/`arch`.
-3. **Compile & assign config revision:** Use Web DCIM Stack Builder (`GET /templates` → `POST /templates/instantiate-bundle` → `POST /composer/compile`), then attach via Policy (`POST /policies` selector `{ "role": "cloud-node" }`) or Bulk Deployment (`POST /deployments`).
-4. **Verify data in Grafana:** Open `http://<OVH-TAILSCALE-IP>:13000` over Tailscale and query **Prometheus** (metrics), **Loki** (logs), and **Tempo** (traces) filtered by host/instance attributes.
+3. **Compile & assign config revision:** Use Web DCIM Stack Builder (`GET /templates` → `POST /templates/instantiate-bundle` → `POST /composer/compile`) — e.g. `host-metrics-otlp` on Linux or `windows-host-lhm-otlp` on Windows (`host_metrics` + `windows-exporter` + `libre-hardware-monitor` + `resource_detection`) — then attach via Policy (`POST /policies` selector `{ "role": "cloud-node" }`) or Bulk Deployment (`POST /deployments`, include `"force_override": true` when overriding a `MANUAL` agent).
+4. **Verify data in Grafana:** Open `http://<OVH-TAILSCALE-IP>:13000` over Tailscale and check Dashboard 01 (`Fleet & Host Infrastructure`) or query **Prometheus**, **Loki**, and **Tempo** filtered by host/instance attributes.
 5. **Optional Mode B remote collector upgrade:** Publish `ar-imms-otelcol` to R2 (`ar-imms-infra/scripts/publish-artifact.ps1`), seed `fleet_package_releases`, and call `POST /api/v1/fleet/agents/{agentId}/restart` with `{ "upgrade_binary": true, "target_version": "0.2.1" }`.
 
 ---
@@ -214,3 +225,5 @@ When `FLEET_BOOTSTRAP_*` variables are configured in Coolify:
 | `agentctl doctor` fails on `:28082` or `:14319` | Target host not on Tailscale or `TAILSCALE_BIND_ADDRESS` unset | Join tailnet on target host; verify Tailscale ACL allows ports `28081`, `28082`, `14319` |
 | `AwaitingEnrollment` in `status` | `enroll` failed or interrupted before credential save | Run `agentctl enroll --resume` (or `--re-enroll` with a fresh invitation) |
 | Rollout skipped (`MISSING_ENV_VARS`) | Revision references `${env:VAR}` not set on host | Run `agentctl env set <VAR>` on target host and wait ~5s |
+| Deployment `COMPLETED` with `SKIPPED` (`OWNED_BY_MANUAL`) | Target agent is owned by `MANUAL` management | Pass `"force_override": true` on `POST /deployments` or bind a Policy |
+| `otlp-ingress` returns `HTTP 503` | `fleet-manager` introspection mismatch/unavailable or unreachable `OTLP_INGRESS_GATEWAY_ORIGIN` | Inspect `otlp-ingress` structured error logs and verify `OTLP_INGRESS_GATEWAY_ORIGIN=http://otel-gateway:4318` |

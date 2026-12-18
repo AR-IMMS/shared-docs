@@ -21,8 +21,8 @@
 All public REST endpoints are documented in [`fleet-management-v1.openapi.yaml`](../../contracts/public-api/fleet-management-v1.openapi.yaml) and [`03-fleet-and-config.md`](../../guides/web-frontend/03-fleet-and-config.md):
 
 1. **Stack / Signal / Platform Metadata (`P1`):**
-   - `GET /api/v1/fleet/catalog/components` exposes optional `platforms` (`["linux"]`, `["windows"]`) on OS-specific components (`journald`, `windowseventlog`).
-   - `GET /api/v1/fleet/templates` exposes `stack` (`redis | postgresql | docker | host | application`), `signal` (`metrics | logs | traces`), and `platforms` across 13 templates (`templates.v0.2.0.json`), including per-signal log/trace fragments (`redis-logs-otlp`, `postgres-logs-otlp`, `docker-logs-otlp`, `app-otlp-traces`, `app-otlp-logs`).
+   - `GET /api/v1/fleet/catalog/components` exposes optional `platforms` (`["linux"]`, `["windows"]`) on OS-specific components (`journald`, `windows_event_log`).
+   - `GET /api/v1/fleet/templates` exposes `stack` (`redis | postgresql | docker | host | application`), `signal` (`metrics | logs | traces`), and `platforms` across 14 templates (`templates.v0.2.0.json`), including `windows-host-lhm-otlp` (`host_metrics` + `windows-exporter` + `libre-hardware-monitor` + `resource_detection`) and per-signal log/trace fragments (`redis-logs-otlp`, `postgres-logs-otlp`, `docker-logs-otlp`, `app-otlp-traces`, `app-otlp-logs`).
 2. **Deterministic Multi-Template Bundle Merge (`P2`):**
    - `POST /api/v1/fleet/templates/instantiate-bundle` accepts `items: [{ template_id, params }]` (1–10 items) + optional `inherit_live`.
    - Shared `extensions`, `processors`, and `exporters` are deduplicated when deep-equal; conflicting definitions return `400` (`TEMPLATE_BUNDLE_CONFLICT`).
@@ -51,7 +51,7 @@ All public REST endpoints are documented in [`fleet-management-v1.openapi.yaml`]
 ## 4. Verification Baseline & Known Boundaries
 
 - **Live UAT (`UAT-01` → `UAT-16`):** Executed `fleet-manager/tests/e2e/run_stack_builder_uat.py` (run tag `e1514e05`, 47s) against rebuilt Docker `ar-imms` stack, official `opampsupervisor` `v0.165.0`, `otelcol-contrib.exe` `0.160.0`, 2 ephemeral `redis:7-alpine` containers (`16379`/`16380` with distinct passwords), and 3 live `agentctl` instances: **16/16 PASS**, 0 secret leaks, 0 leftover containers.
-- **Real Collector Unit Validation:** `go test -p 1 -count=1 ./internal/contexts/configuration/...` with `FLEET_TEST_OTELCOL_BIN` passed all 6 packages (all 13 templates validated).
+- **Real Collector Unit Validation:** `go test -p 1 -count=1 ./internal/contexts/configuration/...` with `FLEET_TEST_OTELCOL_BIN` passed all 6 packages (all 14 templates validated).
 - **Implemented Env Readiness (`P5`):**
   - Agents report sorted `collector.env` variable *names* (never values) in OpAMP `non_identifying_attributes["arimms.env_keys"]` (`4096` bytes max, excluding `OTEL_GATEWAY_ENDPOINT` and `AR_IMMS_*`).
   - `GET /api/v1/fleet/agents/:agentId/runtime` returns `configured_env_keys`, and `POST /api/v1/fleet/agents/:agentId/compatibility-check` + deployment pre-flight check `referenced_env_vars` against `configured_env_keys` (`MISSING_ENV_VARS` / `missing_env_vars`).
