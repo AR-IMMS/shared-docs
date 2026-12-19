@@ -16,6 +16,9 @@
 | **Node** | A registered computing resource associated with the monitored infrastructure. A laptop/PC typically represents a Node in the PoC; the asset model may also represent an eligible VM as a Node. |
 | **Virtual machine (VM)** | A software-defined computer running on a host. It may be monitored as a separate resource/Node where the asset and agent mapping support it. |
 | **Asset placement** | The recorded relationship between an Asset and its infrastructure location, such as a Node placed in a Rack. |
+| **Unmap (`DELETE /placement`)** | Removing an Asset's active Rack-U placement while retaining placement history and preserving any active Fleet Agent binding (supports moving or re-racking a Node without re-enrollment). |
+| **Retire / Archive (`POST /retire`)** | Decommissioning an unplaced Asset into `RETIRED`; atomically revokes any active Fleet Agent binding and emits `fleet.agent.revoked`. Restoring (`Unretire`) returns the Asset to `ACTIVE` without reviving revoked credentials; re-enrollment is required to resume monitoring. |
+| **Purge (`DELETE /purge`)** | Permanently deleting an unplaced Asset record (while retaining historical audit and placement records) and revoking any active Fleet Agent binding or pending invitations. |
 | **Workload** | An application or application group running on one or more computing resources, commonly composed of multiple Services. A Workload is a monitored logical resource; it is not automatically a first-class asset-registry entry. |
 | **Service** | A distinct functional or observable component within a Workload (for example, an API, worker, or database service). |
 | **Resource identity / mapping** | The information used to relate observed telemetry and Workloads/Services to registered Nodes and relevant infrastructure context. |
@@ -32,7 +35,9 @@
 | **Credential ID** | Identifier of a scoped authentication credential; never the technical binding identity. |
 | **Agent enrollment** | An authorized Fleet registration generation for a stable Agent, producing an independent Enrollment ID and scoped credentials; Core authorizes Node association. |
 | **Agent binding** | Core business association with a Node; its technical Fleet binding references an Enrollment ID, not a Credential ID. |
-| **Bootstrap token** | A short-lived one-use Fleet invitation secret issued after Core authorizes an eligible Node. Ordinary invitation is new-Agent-only; targeted invitation authorizes the exact inactive existing Agent. It is not an operating credential. |
+| **Bootstrap token** | A short-lived one-use Fleet invitation secret issued after Core authorizes an eligible placed Node. Ordinary invitation (`target_agent_id` omitted) authorizes a new Agent ID or a previously revoked Agent re-enrolling on the same Node; targeted invitation (`target_agent_id` set) restricts re-enrollment to that exact inactive existing Agent on the same Node. It is not an operating credential. |
+| **Fresh Enroll vs. Re-enroll** | **Fresh Enroll** registers a new `agent_id` on an eligible placed Node. **Re-enroll** issues a new Enrollment ID and scoped credentials for a previously revoked `agent_id` on the same Node without reinstalling or purging local Agent state. |
+| **Revoke / Unlink Agent** | Single canonical operator action (`POST /fleet/asset-associations/{id}/unlink` / gRPC `RevokeAgent`) that permanently revokes an Agent's active enrollment generation and scoped OpAMP/OTLP credentials, clears `Asset.agent_id`, and disconnects its live OpAMP session. Does not uninstall Agent binaries on the host. |
 | **Agent configuration snapshot** | The desired monitoring configuration owned by Fleet in Fleet-managed mode; Core supplies authorized intent and Supervisor applies configuration. The acceptance and activation rules are specified in integration contracts. |
 | **Integration** | An Agent-supported monitoring capability for a target or technology (such as Redis or PostgreSQL), typically contributing configuration to the collector. Not every integration is automatically discovered or available on every platform. |
 | **Collector** | The OpenTelemetry Collector runtime that receives, processes, and exports supported telemetry as the Agent's data plane. It is distinct from the Agent's control plane. |
@@ -97,6 +102,7 @@
 
 - Use **Asset** for registered infrastructure items; use **Workload** and **Service** for logical application resources unless their registration as Assets is explicitly defined.
 - Do not conflate **host**, **VM**, **Node**, or **Agent installation**: they represent different concepts and may not have one-to-one relationships.
+- Treat **Unlink** (Core business binding) and **Revoke** (Fleet credentials and OpAMP session) as two halves of one atomic operator concept (**Revoke / Disconnect Agent**). Use **Unmap** strictly for physical Rack-U removal, which preserves the active Agent binding for Rack moves.
 - Do not use **Agent**, **Exporter**, and **Collector** interchangeably; distinguish the control plane from telemetry-producing or data-plane components.
 - **Monitoring state** and **telemetry freshness/completeness** do not prove an asset is physically healthy. The label `HEALTHY` is inherited terminology for coverage and should be displayed with that qualification.
 - Keep **Alert → Detection Episode / Incident Candidate → Incident → Ticket** conceptually distinct. The exact candidate confirmation and grouping policies remain open design decisions.

@@ -98,11 +98,11 @@ stateDiagram-v2
 stateDiagram-v2
     [*] --> ACTIVE_NO_AGENT : Register Asset (agent_id = null)
     ACTIVE_NO_AGENT --> ACTIVE_WITH_AGENT : NATS fleet.enrollment.completed (Tx updates binding + Asset.agent_id)
-    ACTIVE_WITH_AGENT --> ACTIVE_NO_AGENT : Manual Unlink / Unmap / Retire / Purge (Tx revokes + emits fleet.agent.revoked -> 204)
+    ACTIVE_WITH_AGENT --> ACTIVE_NO_AGENT : Manual Unlink / Retire / Purge (Tx revokes + emits fleet.agent.revoked -> 204)
 ```
 
-- **Transactional Asset Cascade (`204 No Content`):** `DELETE /placement`, `POST /retire`, and `DELETE /purge` execute inside a Core MongoDB transaction. When an active Fleet binding exists (or pending invitations exist on `purge`), Core revokes the local binding, clears `Asset.agent_id`, and appends `agent-management.fleet.agent.revoked` to `platform_outbox`, which publishes to NATS JetStream (`fleet.agent.revoked`) for Fleet's `RevocationConsumer` (with synchronous gRPC `RevokeAgent` fallback if NATS is disabled).
-- **Zombie Enrollment Self-Healing:** If an in-flight Fleet enrollment finishes (`fleet.enrollment.completed`) after its Asset already transitioned (`ASSET_PURGED`, `ASSET_RETIRED`, `ASSET_UNMAPPED`), `HandleEnrollmentCompletedUseCase` records the binding without setting `Asset.agent_id` and appends `FleetAgentRevokedFact` (`actorId: "system:enrollment-self-heal"`) to revoke the orphan Agent.
+- **Transactional Asset Cascade (`204 No Content`):** `POST /retire` and `DELETE /purge` execute inside a Core MongoDB transaction. When an active Fleet binding exists (or pending invitations exist on `purge`), Core revokes the local binding, clears `Asset.agent_id`, and appends `agent-management.fleet.agent.revoked` to `platform_outbox`, which publishes to NATS JetStream (`fleet.agent.revoked`) for Fleet's `RevocationConsumer` (with synchronous gRPC `RevokeAgent` fallback if NATS is disabled). `DELETE /placement` (`unmap`) preserves the active Fleet Agent binding so Nodes can be moved across Racks without re-enrolling.
+- **Zombie Enrollment Self-Healing:** If an in-flight Fleet enrollment finishes (`fleet.enrollment.completed`) after its Asset already transitioned (`ASSET_PURGED`, `ASSET_RETIRED`), `HandleEnrollmentCompletedUseCase` records the binding without setting `Asset.agent_id` and appends `FleetAgentRevokedFact` (`actorId: "system:enrollment-self-heal"`) to revoke the orphan Agent.
 
 ---
 
@@ -156,7 +156,7 @@ stateDiagram-v2
        curl -fsSL https://<core-host>/api/v1/fleet/bootstrap/install.sh | sudo -E bash
        ```
 2. **`POST /api/v1/fleet/invitations`** (`fleet:rollout:execute`, header `Idempotency-Key`, sets `Cache-Control: no-store`)
-   - Request: `{ "node_id": "<uuid>", "target_agent_id"?: "<uuid>" }`
+   - Request: `{ "node_id": "<uuid>", "target_agent_id"?: "<uuid>" }` (`target_agent_id` is optional even for same-Node re-enrollment of a revoked Agent; pass it only to pin the invitation to a specific revoked `agent_id`)
    - Response (`201 Created`): `{ "invitation_id": "<str>", "node_id": "<uuid>", "status": "PENDING", "expires_at"?: "<iso8601>", "invitation_token"?: "<secret>" }`
      - `status`: `PENDING | REDEEMED | CANCELLED | EXPIRED | UNKNOWN` (`invitation_token` returned **only** while `PENDING` and unexpired; TTL = 600s; no `operation_id`).
    - Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `404` (node not found), `409 NODE_NOT_ELIGIBLE | FLEET_CONFLICT`, `502 FLEET_INVALID_RESPONSE`, `503 FLEET_UNAVAILABLE`.

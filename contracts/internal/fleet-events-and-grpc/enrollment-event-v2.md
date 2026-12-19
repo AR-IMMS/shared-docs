@@ -72,7 +72,7 @@ Never include invitation tokens, recovery proofs, or OpAMP/OTLP credentials in t
 
 ### 3.1 Producer & Consumer
 
-- **Producer:** `core-backend` (`UnlinkAgentBindingUseCase` on manual unlink, or `AssetTopology` `unmap` / `retire` / `purge` inside a MongoDB transaction) revokes the local business binding, clears `Asset.agent_id`, and appends `agent-management.fleet.agent.revoked` (`v1`) to `platform_outbox`. `FleetRevocationOutboxConsumer` (`src/modules/agent-management/application/revocation/fleet-revocation-outbox.consumer.ts`) publishes the fact onto `fleet.agent.revoked` with `Nats-Msg-Id = fact.event_id`.
+- **Producer:** `core-backend` (`UnlinkAgentBindingUseCase` on manual unlink, or `AssetTopology` `retire` / `purge` inside a MongoDB transaction) revokes the local business binding, clears `Asset.agent_id`, and appends `agent-management.fleet.agent.revoked` (`v1`) to `platform_outbox`. `FleetRevocationOutboxConsumer` (`src/modules/agent-management/application/revocation/fleet-revocation-outbox.consumer.ts`) publishes the fact onto `fleet.agent.revoked` with `Nats-Msg-Id = fact.event_id`.
   - When `NATS_URL` is unset (e.g., isolated unit/fallback environments), `FleetRevocationOutboxConsumer` falls back to synchronous mTLS gRPC `FleetService/RevokeAgent`.
 - **Consumer:** `fleet-manager` `RevocationConsumer` (`internal/contexts/identity/infrastructure/nats/revocation_consumer.go`) binds durable explicit-ack consumer `fleet-manager-revocation` on `FLEET_EVENTS` filtered to `fleet.agent.revoked` (`AckWait: 30s`, `MaxDeliver: 10`), executes idempotent `RevokeAgentExecutor.Execute`, and terminates active OpAMP sessions for the revoked Agent.
 
@@ -105,7 +105,7 @@ Never include invitation tokens, recovery proofs, or OpAMP/OTLP credentials in t
 | `payload.agent_id` | `string \| null` | Canonical `agent_id` (both `agent_id` and `enrollment_id` must be non-null together or both `null`) |
 | `payload.enrollment_id` | `string \| null` | Exact `enrollment_id` to revoke |
 | `payload.node_id` | non-empty string | Core Node UUID |
-| `payload.reason` | `"MANUAL_UNLINK" \| "ASSET_UNMAPPED" \| "ASSET_RETIRED" \| "ASSET_PURGED"` | Audit/diagnostic revocation reason |
+| `payload.reason` | `"MANUAL_UNLINK" \| "ASSET_UNMAPPED" \| "ASSET_RETIRED" \| "ASSET_PURGED"` | Audit/diagnostic revocation reason (`ASSET_UNMAPPED` retained for legacy/historical event compatibility; rack unmap no longer revokes) |
 | `payload.revoked_by` | non-empty string | Core actor ID |
 
 Fleet's `RevocationConsumer` accepts either the nested `payload` envelope above or flat fields (`agent_id`, `enrollment_id`, `node_id`, `reason`) and requires at least one of `node_id` or `agent_id`.

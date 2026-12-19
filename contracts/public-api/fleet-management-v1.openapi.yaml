@@ -138,8 +138,8 @@ paths:
       summary: Create or replay an enrollment invitation
       description: |
         Generates a single-use enrollment invitation token for `agentctl enroll`.
-        - Ordinary invitation (`target_agent_id` omitted): authorizes an unregistered Agent on `node_id`.
-        - Targeted invitation (`target_agent_id` set): authorizes re-enrollment of an inactive/revoked Agent on the same `node_id`.
+        - Ordinary invitation (`target_agent_id` omitted): authorizes an unregistered Agent on `node_id` or an inactive/revoked Agent re-enrolling on the same `node_id`.
+        - Targeted invitation (`target_agent_id` set): restricts re-enrollment strictly to that exact inactive/revoked Agent on the same `node_id`.
       x-required-permissions:
         - fleet:rollout:execute
       parameters:

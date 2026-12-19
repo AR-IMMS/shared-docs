@@ -15,7 +15,7 @@ Asset & Topology provides the inventory and confirmed physical placement model:
 - Racks occupy one grid cell in a Room and have a U capacity. Rack location history is retained.
 - Assets have stable IDs and lifecycle state. An Asset can be unassigned or occupy one U in a Rack. Asset placement history is retained.
 - Rack and Asset QR mappings resolve to the current canonical target. QR labels can be exported.
-- Asset unmapping, retirement, and purging execute atomically inside MongoDB transactions, revoking any active Fleet Agent binding locally and emitting `fleet.agent.revoked` via transactional outbox + NATS JetStream.
+- Asset retirement and purging execute atomically inside MongoDB transactions, revoking any active Fleet Agent binding locally and emitting `fleet.agent.revoked` via transactional outbox + NATS JetStream. Asset unmapping preserves placement history and keeps any active Fleet Agent binding intact for Rack moves.
 
 The frontend displays the confirmed state returned by Core. Client-side checks and map previews help users, but Core validates bounds, overlap, occupancy, lifecycle rules, and authorization when a command is submitted.
 
@@ -40,7 +40,7 @@ Successful responses use the response schemas/envelopes defined by this OpenAPI 
 | Manage Racks | `GET /racks`, `GET /racks/{rack_id}`, `POST /rooms/{room_id}/racks`, `PATCH /racks/{rack_id}` | List/read Racks; create a Rack together with its initial cell; or edit its name/capacity. Creation checks the target Room grid and occupancy. |
 | Move or unplace a Rack | `PATCH /racks/{rack_id}/location`, `DELETE /racks/{rack_id}/location` | Move/rotate a Rack or remove its active Room placement while keeping the Rack and its history. Cross-Room moves update both Room layouts. |
 | Read location history | `GET /racks/{rack_id}/locations`, `GET /assets/{asset_id}/placement-history` | Read time-bounded historical placement intervals. Current placement should be taken from the Asset/Rack detail or Room map response, not reconstructed from history. |
-| Place/move/unmap an Asset | `POST /assets/{asset_id}/placement`, `PATCH /assets/{asset_id}/placement`, `DELETE /assets/{asset_id}/placement` | Place an unassigned Asset in a Rack U, move it, or unmap it while preserving history. Only one Asset may occupy a U, and an Asset has at most one active placement. |
+| Place/move/unmap an Asset | `POST /assets/{asset_id}/placement`, `PATCH /assets/{asset_id}/placement`, `DELETE /assets/{asset_id}/placement` | Place an unassigned Asset in a Rack U, move it, or unmap it while preserving history and any active Fleet Agent binding. Only one Asset may occupy a U, and an Asset has at most one active placement. |
 | Manage or resolve QR | `POST/DELETE /assets/{asset_id}/qr`, `POST/DELETE /racks/{rack_id}/qr`, `GET /qr/{value}` | Generate/replace or deactivate a mapping; resolve an active QR to its current target. Inactive historical values do not resolve. |
 | Export labels | `POST /labels/{format}` | Generate selected Rack/Node labels in the format specified by the contract (PDF or SVG). Use the response content type and body as a file; do not treat it as a JSON entity. |
 | Purge an Asset / Site / Room / Rack | `DELETE /assets/{asset_id}/purge`, `DELETE /sites/{site_id}/purge`, `DELETE /rooms/{room_id}/purge`, `DELETE /racks/{rack_id}/purge` | Permanently delete eligible unplaced/empty records (`204 No Content`) while retaining historical audit/placement records. Purging an Asset also revokes any active Fleet binding or pending invitation via outbox. |
