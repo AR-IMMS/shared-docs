@@ -141,7 +141,7 @@ Content-Type: application/json
 ```
 Save `data.invitation_token` (single-use; omit `target_agent_id` for new enrollment or same-Node revoked Agent re-enrollment, or pass `target_agent_id` to pin strictly to a specific revoked `agent_id`).
 
-> **Interactive TUI tip:** Running `agentctl` with no arguments on an interactive terminal opens the **Command Center** menu (`Live Status & Watch`, `Enroll / Re-enroll`, `Install`, `Exporters`, `Doctor`, `Logs`, `Uninstall`). Running `agentctl enroll` launches the guided wizard, which auto-detects `fleet-root.crt` from standard paths / `state.db`, prefills Fleet URL, Environment, and Host Tags, and pre-checks `[x] Re-enroll existing Agent` and `[x] Provision & restart Supervisor` when prior state exists. Both OpAMP and OTLP bearer tokens are automatically re-provisioned on `--re-enroll` without requiring a manual service restart.
+> **Interactive TUI tip (`v0.2.3+`):** Running `agentctl` (or double-clicking `agentctl.exe`) with no arguments on an interactive terminal opens a single continuous alt-screen **Command Center** (`Live Status & Watch`, `Enroll / Re-enroll`, `Install`, `Exporters`, `Doctor`, `Logs`, `Uninstall`) with zero terminal flash between screens. Running `agentctl enroll` launches the guided wizard, which auto-detects `fleet-root.crt` from standard paths / `state.db`, prefills Fleet URL, Environment, and Host Tags, and pre-checks `[x] Re-enroll existing Agent` and `[x] Provision & restart Supervisor` when prior state exists. Both OpAMP and OTLP bearer tokens are automatically re-provisioned on `--re-enroll` without requiring a manual service restart.
 
 ### Step 5: Install & Enroll `telemetry-agent`
 
