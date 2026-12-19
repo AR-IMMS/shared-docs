@@ -287,8 +287,8 @@ paths:
         '409': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
     delete:
       operationId: unmapAsset
-      summary: Unmap an Asset while retaining placement history and revoking any active Fleet Agent binding
-      description: Unmaps an active placement inside a MongoDB transaction. If an active Fleet binding exists, Core revokes it locally, clears agent_id, and appends a FleetAgentRevoked outbox event delivered asynchronously via NATS JetStream.
+      summary: Unmap an Asset while retaining placement history and preserving any active Fleet Agent binding
+      description: Unmaps an active placement inside a MongoDB transaction while retaining placement history and preserving any active Fleet Agent binding (revocation occurs on retire, purge, or explicit unlink).
       security:
         - HumanAccessToken: []
       x-required-permissions: [asset:manage]

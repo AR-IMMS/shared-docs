@@ -139,7 +139,9 @@ Content-Type: application/json
 
 { "node_id": "<NODE_UUID>" }
 ```
-Save `data.invitation_token` (single-use; omit `target_agent_id` for new enrollment, or pass it for targeted re-enrollment of a revoked agent on the same `node_id`).
+Save `data.invitation_token` (single-use; omit `target_agent_id` for new enrollment or same-Node revoked Agent re-enrollment, or pass `target_agent_id` to pin strictly to a specific revoked `agent_id`).
+
+> **Interactive TUI tip:** Running `agentctl enroll` with no flags launches the interactive wizard, which auto-detects `fleet-root.crt` from standard paths / `state.db`, prefills Fleet URL, Environment, and Host Tags, and pre-checks `[x] Re-enroll existing Agent` and `[x] Provision & restart Supervisor` when prior state exists.
 
 ### Step 5: Install & Enroll `telemetry-agent`
 
