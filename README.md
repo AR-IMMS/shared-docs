@@ -38,7 +38,7 @@ Read the guides in order (`00` → `04`), and generate TypeScript clients **only
 
 | Area | Entry Point | Scope |
 |---|---|---|
-| Architecture & Ownership | [Architecture Index](architecture/README.md), [Service Ownership](architecture/ownership.md), [Fleet Overview](architecture/fleet-management/overview.md), [ADR-0001](architecture/adr-0001-dual-mode-asset-aware-ai-sre.md) | Service boundaries, dual-mode AI SRE, Fleet V2 control plane |
+| Architecture & Ownership | [Architecture Index](architecture/README.md), [Service Ownership](architecture/ownership.md), [Fleet Overview](architecture/fleet-management/overview.md), [ADR-0001](architecture/adr-0001-dual-mode-asset-aware-ai-sre.md), [ADR-0002](architecture/adr-0002-data-platform-and-ai-runtime.md) | Service boundaries, dual-mode AI SRE, Data Platform & AI Runtime, Fleet V2 control plane |
 | Internal Fleet Contracts | [Fleet Internal Contract Index](contracts/internal/fleet-events-and-grpc/README.md) | mTLS gRPC (`fleet.proto`), NATS JetStream `FLEET_EVENTS` / `FLEET_COMMANDS`, OpAMP integration |
 | Protobuf Definitions | [`fleet.proto`](contracts/internal/proto/arimms/fleet/v1/fleet.proto) | Canonical gRPC schema shared by `core-backend` and `fleet-manager` |
 | Agent & Ingress HTTP | [`fleet-agent-http-v1.openapi.yaml`](contracts/internal/fleet-agent-http-v1.openapi.yaml) | Agent enrollment exchange, OTLP credential introspection (`node_id` + `agent_id`) |
