@@ -141,7 +141,7 @@ Content-Type: application/json
 ```
 Save `data.invitation_token` (single-use; omit `target_agent_id` for new enrollment or same-Node revoked Agent re-enrollment, or pass `target_agent_id` to pin strictly to a specific revoked `agent_id`).
 
-> **Interactive TUI tip:** Running `agentctl enroll` with no flags launches the interactive wizard, which auto-detects `fleet-root.crt` from standard paths / `state.db`, prefills Fleet URL, Environment, and Host Tags, and pre-checks `[x] Re-enroll existing Agent` and `[x] Provision & restart Supervisor` when prior state exists.
+> **Interactive TUI tip:** Running `agentctl` with no arguments on an interactive terminal opens the **Command Center** menu (`Live Status & Watch`, `Enroll / Re-enroll`, `Install`, `Exporters`, `Doctor`, `Logs`, `Uninstall`). Running `agentctl enroll` launches the guided wizard, which auto-detects `fleet-root.crt` from standard paths / `state.db`, prefills Fleet URL, Environment, and Host Tags, and pre-checks `[x] Re-enroll existing Agent` and `[x] Provision & restart Supervisor` when prior state exists. Both OpAMP and OTLP bearer tokens are automatically re-provisioned on `--re-enroll` without requiring a manual service restart.
 
 ### Step 5: Install & Enroll `telemetry-agent`
 
@@ -214,7 +214,7 @@ When `FLEET_BOOTSTRAP_*` variables are configured in Coolify (`install.ps1` / `i
    `opampsupervisor` reloads within 5 seconds and publishes key names under `arimms.env_keys`.
 2. **Verify agent online:** `GET https://<CORE-DOMAIN>/api/v1/fleet/agents` shows `status: ONLINE` and runtime `os`/`arch`.
 3. **Compile & assign config revision:** Use Web DCIM Stack Builder (`GET /templates` → `POST /templates/instantiate-bundle` → `POST /composer/compile`) — e.g. `host-metrics-otlp` on Linux or `windows-host-lhm-otlp` on Windows (`host_metrics` + `windows-exporter` + `libre-hardware-monitor` + `resource_detection`) — then attach via Policy (`POST /policies` selector `{ "role": "cloud-node" }`) or Bulk Deployment (`POST /deployments`, include `"force_override": true` when overriding a `MANUAL` agent).
-4. **Verify data in Grafana:** Open `http://<OVH-TAILSCALE-IP>:13000` over Tailscale and check Dashboard 01 (`Fleet & Host Infrastructure`) or query **Prometheus**, **Loki**, and **Tempo** filtered by host/instance attributes.
+4. **Verify local delivery & cloud data in Grafana:** Run `agentctl status` (or `agentctl status --watch`) and confirm `Telemetry: ● delivering (... pts sent, 0 failed)` (sourced from loopback `127.0.0.1:13135/metrics`). Then open `http://<OVH-TAILSCALE-IP>:13000` over Tailscale and check Dashboard 01 (`Fleet & Host Infrastructure`) or query **Prometheus**, **Loki**, and **Tempo** filtered by host/instance attributes.
 5. **Optional Mode B remote collector upgrade:** Publish `ar-imms-otelcol` to R2 (`ar-imms-infra/scripts/publish-artifact.ps1`), seed `fleet_package_releases`, and call `POST /api/v1/fleet/agents/{agentId}/restart` with `{ "upgrade_binary": true, "target_version": "0.2.1" }`.
 
 ---
@@ -228,4 +228,4 @@ When `FLEET_BOOTSTRAP_*` variables are configured in Coolify (`install.ps1` / `i
 | `AwaitingEnrollment` in `status` | `enroll` failed or interrupted before credential save | Run `agentctl enroll --resume` (or `--re-enroll` with a fresh invitation) |
 | Rollout skipped (`MISSING_ENV_VARS`) | Revision references `${env:VAR}` not set on host | Run `agentctl env set <VAR>` on target host and wait ~5s |
 | Deployment `COMPLETED` with `SKIPPED` (`OWNED_BY_MANUAL`) | Target agent is owned by `MANUAL` management | Pass `"force_override": true` on `POST /deployments` or bind a Policy |
-| `otlp-ingress` returns `HTTP 503` | `fleet-manager` introspection mismatch/unavailable or unreachable `OTLP_INGRESS_GATEWAY_ORIGIN` | Inspect `otlp-ingress` structured error logs and verify `OTLP_INGRESS_GATEWAY_ORIGIN=http://otel-gateway:4318` |
+| `Telemetry: ✕ failing (0 sent, N failed)` in `agentctl status` | Expired/revoked OTLP token or unreachable `:14319` | Run `agentctl enroll --re-enroll` (service refreshes OTLP token automatically within ~5s) or check `otlp-ingress` logs |
