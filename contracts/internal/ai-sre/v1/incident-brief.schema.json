@@ -1,0 +1,308 @@
+{
+  "$defs": {
+    "AnomalyFindingV1": {
+      "description": "Normalized anomaly finding emitted by arimms_dp Fusion.",
+      "properties": {
+        "asset_ref": {
+          "description": "Affected asset_ref.",
+          "minLength": 1,
+          "title": "Asset Ref",
+          "type": "string"
+        },
+        "baseline": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Baseline"
+        },
+        "deviation": {
+          "description": "Human-readable deviation summary (e.g., 'z=6.2').",
+          "title": "Deviation",
+          "type": "string"
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvidenceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ext": {
+          "additionalProperties": true,
+          "description": "Forward-compatible extension map preserved across skew.",
+          "title": "Ext",
+          "type": "object"
+        },
+        "observed": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observed"
+        },
+        "onset_at": {
+          "description": "ISO-8601 UTC onset timestamp (1s res for logs).",
+          "minLength": 1,
+          "title": "Onset At",
+          "type": "string"
+        },
+        "schema": {
+          "default": "1.0",
+          "description": "Semantic major.minor contract version (e.g., '1.0').",
+          "title": "Schema",
+          "type": "string"
+        },
+        "score": {
+          "description": "Unified anomaly score normalized to [0, 1].",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Score",
+          "type": "number"
+        },
+        "signal_name": {
+          "description": "Metric, template, span, or event name.",
+          "minLength": 1,
+          "title": "Signal Name",
+          "type": "string"
+        },
+        "signal_type": {
+          "enum": [
+            "metric",
+            "log",
+            "trace",
+            "event"
+          ],
+          "title": "Signal Type",
+          "type": "string"
+        },
+        "suppressed": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Suppression tag such as 'maintenance' when inside an active window.",
+          "title": "Suppressed"
+        }
+      },
+      "required": [
+        "asset_ref",
+        "signal_type",
+        "signal_name",
+        "onset_at",
+        "score",
+        "deviation"
+      ],
+      "title": "AnomalyFindingV1",
+      "type": "object"
+    },
+    "EvidenceRef": {
+      "description": "Pointer to an immutable telemetry query, snapshot artifact, or knowledge chunk.\n\nEvery claim emitted by ``arimms_dp``, RAG retrieval, or ``IncidentBriefV1``\nmust reference verifiable evidence rather than free-form citations.",
+      "properties": {
+        "query_ref": {
+          "description": "Exact PromQL/LogQL/TraceQL query, Qdrant doc ref, or artifact URI.",
+          "minLength": 1,
+          "title": "Query Ref",
+          "type": "string"
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional lowercase hex SHA-256 digest of the referenced payload/artifact.",
+          "title": "Sha256"
+        },
+        "source": {
+          "description": "Origin system hosting the referenced evidence.",
+          "enum": [
+            "prometheus",
+            "loki",
+            "tempo",
+            "qdrant",
+            "r2",
+            "snapshot"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "window_end_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Exclusive query window end timestamp in epoch milliseconds (UTC).",
+          "title": "Window End Ms"
+        },
+        "window_start_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Inclusive query window start timestamp in epoch milliseconds (UTC).",
+          "title": "Window Start Ms"
+        }
+      },
+      "required": [
+        "source",
+        "query_ref"
+      ],
+      "title": "EvidenceRef",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Final verified diagnostic brief returned to core-backend and UI/MR clients.\n\nInvariants:\n- ``status`` is strictly ``ok | degraded | abstain``.\n- Claims must carry ``evidence_refs`` pointing into ``snapshot_id``.\n- LLM failures must fall back to ``degraded`` using deterministic ``arimms_dp`` output.",
+  "properties": {
+    "checklist": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Checklist",
+      "type": "array"
+    },
+    "citations": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Citations",
+      "type": "array"
+    },
+    "evidence_refs": {
+      "description": "Verifiable pointers back to snapshot artifacts, queries, or runbooks.",
+      "items": {
+        "$ref": "#/$defs/EvidenceRef"
+      },
+      "title": "Evidence Refs",
+      "type": "array"
+    },
+    "ext": {
+      "additionalProperties": true,
+      "description": "Forward-compatible extension map preserved across skew.",
+      "title": "Ext",
+      "type": "object"
+    },
+    "hypotheses": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Hypotheses",
+      "type": "array"
+    },
+    "incident_id": {
+      "minLength": 1,
+      "title": "Incident Id",
+      "type": "string"
+    },
+    "missing_data": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Missing Data",
+      "type": "array"
+    },
+    "release_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Release Id"
+    },
+    "schema": {
+      "default": "1.0",
+      "description": "Semantic major.minor contract version (e.g., '1.0').",
+      "title": "Schema",
+      "type": "string"
+    },
+    "snapshot_id": {
+      "description": "Frozen snapshot backing this brief.",
+      "minLength": 1,
+      "title": "Snapshot Id",
+      "type": "string"
+    },
+    "status": {
+      "description": "Outcome quality status: ok (LLM+RAG), degraded (deterministic fallback), abstain (insufficient).",
+      "enum": [
+        "ok",
+        "degraded",
+        "abstain"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "summary": {
+      "minLength": 1,
+      "title": "Summary",
+      "type": "string"
+    },
+    "timeline": {
+      "items": {
+        "$ref": "#/$defs/AnomalyFindingV1"
+      },
+      "title": "Timeline",
+      "type": "array"
+    },
+    "worklog_draft": {
+      "default": "",
+      "title": "Worklog Draft",
+      "type": "string"
+    }
+  },
+  "required": [
+    "incident_id",
+    "snapshot_id",
+    "status",
+    "summary"
+  ],
+  "title": "IncidentBriefV1",
+  "type": "object"
+}

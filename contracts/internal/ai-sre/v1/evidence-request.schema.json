@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Structured Round-2 expansion request emitted by the AI Guardrail.\n\nInvariants: hard-capped at ``round == 2`` and fixed expansion windows\n(``6h`` or ``24h``) to prevent unbounded fetching loops.",
+  "properties": {
+    "base_snapshot_id": {
+      "description": "Round-1 snapshot identifier.",
+      "minLength": 1,
+      "title": "Base Snapshot Id",
+      "type": "string"
+    },
+    "ext": {
+      "additionalProperties": true,
+      "description": "Forward-compatible extension map preserved across skew.",
+      "title": "Ext",
+      "type": "object"
+    },
+    "incident_id": {
+      "description": "Incident requiring wider context.",
+      "minLength": 1,
+      "title": "Incident Id",
+      "type": "string"
+    },
+    "missing_sources": {
+      "description": "Signal sources missing or inconclusive in Round 1.",
+      "items": {
+        "enum": [
+          "metrics",
+          "logs",
+          "traces",
+          "events"
+        ],
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Missing Sources",
+      "type": "array"
+    },
+    "reason": {
+      "description": "Structured explanation for expansion.",
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    },
+    "requested_horizon": {
+      "description": "Fixed wider lookback window ('6h' or '24h').",
+      "enum": [
+        "6h",
+        "24h"
+      ],
+      "title": "Requested Horizon",
+      "type": "string"
+    },
+    "round": {
+      "const": 2,
+      "default": 2,
+      "description": "Hard-capped expansion round (only Round 2 is permitted).",
+      "title": "Round",
+      "type": "integer"
+    },
+    "schema": {
+      "default": "1.0",
+      "description": "Semantic major.minor contract version (e.g., '1.0').",
+      "title": "Schema",
+      "type": "string"
+    },
+    "target_asset_refs": {
+      "description": "Optional subset of asset_refs needing deeper lookback.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Target Asset Refs",
+      "type": "array"
+    }
+  },
+  "required": [
+    "incident_id",
+    "base_snapshot_id",
+    "missing_sources",
+    "requested_horizon",
+    "reason"
+  ],
+  "title": "EvidenceRequestV1",
+  "type": "object"
+}

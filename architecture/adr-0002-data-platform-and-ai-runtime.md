@@ -28,13 +28,13 @@ The platform equips Data Center (DC) maintenance engineers with fast, verifiable
 
 | # | Decision | Rationale |
 |---|---|---|
-| D1 | **Single Python service `ai-runtime`** (FastAPI + LangGraph). Orchestrator, Investigation Agent, and RAG Agent run as subgraphs in one process. | Low RAM (~400–600 MB), zero inter-agent network hop, direct import of `arimms_dp`. |
-| D2 | **Keep Go/Python L0–L4 offline pipeline** in `ar-imms-data-platform` and add 24/7 Data Path (`OTel Gateway -> NATS JetStream -> Sink -> Parquet (Zstd) -> DuckDB`). | Reuses tested anti-leakage boundaries while adding continuous historical storage for lookback and eval. |
-| D3 | **Core never blocks synchronously on AI.** Restate dispatches `ai-runtime` asynchronously (`90s` agent deadline, `120s` Restate timeout, max `2` rounds, max `16` tool calls). | Alerts, raw telemetry, and local runbooks remain 100% accessible if LLM/Qdrant/AI degrades. |
-| D4 | **Deterministic-first (`arimms_dp`), LLM-second.** Code computes anomalies and RCA rankings; LLM only selects/explains within verified candidates and subgraph bounds. | Prevents hallucination and enables graceful deterministic fallback when LLM is unavailable. |
-| D5 | **No Feast.** Feature Store = hashed YAML definitions + **one shared `arimms_dp` transform library** reading Parquet (offline) or Prometheus (online). | Eliminates training-serving skew without operating an extra feature-store service. |
-| D6 | **MLflow is strictly offline.** Online serving reads an immutable **`ReleaseManifest`** (R2 + `production`/`shadow` alias). | MLflow outages never impact production; rollback is an instant alias switch to `parent_release_id`. |
-| D7 | **Every AI output carries `release_id`.** | Enables end-to-end lineage across feedback, evaluation, and audit logs. |
+| D1 | **Single Python service `ai-runtime`** (FastAPI + LangGraph) paired with an isolated **`snapshot_builder`** package. | Low RAM (~400–600 MB), zero inter-agent network hop, keeps `ai-runtime` strictly read-only under `import-linter`. |
+| D2 | **Strict Hot Path (LGTM) vs Cold Path (Parquet/DuckDB) separation.** Online `snapshot_builder` reads short windows directly from LGTM and writes immutable **`IncidentSnapshotV1`** (`manifest.json` + Parquet/JSONL URIs + SHA-256) to R2 (`snapshots/v1/`). **No DuckDB on the online hot path.** | Eliminates LGTM/Parquet boundary stitching and guarantees zero train/serve skew between Online AI and Offline Eval. |
+| D3 | **Fixed Multi-Horizon Lookback:** `t_true_start = min(alert.startsAt) - 120s`, with Micro (±5m logs/traces), Meso (60m 15s metrics/events), and Macro (`T - 24h` baseline). Guardrail may emit **`EvidenceRequestV1`** (hard-capped at `round == 2`, fixed `6h` or `24h` expansion). | Avoids change-point truncation errors and prevents unbounded fetch loops. |
+| D4 | **Deterministic-first (`arimms_dp`), LLM-second.** Restate dispatches asynchronously (`90s` agent deadline, `120s` Restate timeout). `IncidentBriefV1` status is strictly `ok \| degraded \| abstain`; LLM failure returns `degraded` from `arimms_dp`. | Alerts, telemetry, and deterministic RCA remain usable if LLM or Qdrant degrades. |
+| D5 | **Phase 0 Topology Scope (No PDU / No `powered_by`).** Data Platform and RCA operate on `Site -> Room -> Rack -> Asset/Server/Cooling -> Workload` using 4 active edges (`contains`, `runs_on`, `depends_on`, `cooled_by`). | Prevents speculative hardware modeling and keeps RCA focused on instrumented and cooling topology. |
+| D6 | **No Feast; MLflow strictly offline.** Feature definitions live in hashed YAML + one shared `arimms_dp` engine. Serving loads an immutable **`ReleaseManifestV1`** (`production \| shadow \| canary`). | MLflow outages never impact production; instant rollback via alias switch. |
+| D7 | **Poisoning-proof Knowledge Flywheel & Versioned Contracts.** Contracts live under `v1/` with `VersionedModel` + centralized `compat` registry. Only `IncidentCaseV1` with `verified_by_engineer = true` enters Qdrant `incident_cases` and R2 `golden/v1/`. | Prevents unverified AI output from poisoning retrieval memory and enables reproducible eval. |
 
 ---
 
@@ -126,7 +126,7 @@ flowchart LR
 - **Block 3 (`Logs Pipeline`):** Uses **60s / 5m sliding windows** for Drain3 (`sha256[:12]`) burst/new-pattern detection to avoid 15s sparsity noise, while preserving **1-second `onset_at`** precision for timeline alignment.
 - **Block 4 (`Traces (Optional) & Change Events`):** Computes RED metrics when Traces exist and ingests deploy/config change events.
 - **Block 5 (`Fusion`):** Merges all findings chronologically by `onset_at`, normalizes heterogeneous detector outputs onto a unified **`[0, 1]` severity/confidence scale** (retaining raw values in `deviation`), and applies **`suppressed=maintenance`** uniformly across Metrics, Logs, and Traces.
-- **Block 6 (`Graph RCA Ranker`):** Projects normalized findings onto the Asset Graph (`runs_on`, `depends_on`, `powered_by`, `cooled_by`), combining early onset with PageRank.
+- **Block 6 (`Graph RCA Ranker`):** Projects normalized findings onto the 4-edge Asset Graph (`contains`, `runs_on`, `depends_on`, `cooled_by` — excluding `PDU` / `powered_by` in Phase 0), preserving non-telemetry physical ancestors (`Rack`, `Cooling`, `Room`) and combining early onset with PageRank.
 
 ---
 

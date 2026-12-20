@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Engineer assessment of an incident investigation submitted after triage/closure.",
+  "properties": {
+    "confirmed_root_cause": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Engineer-confirmed root cause text when known.",
+      "title": "Confirmed Root Cause"
+    },
+    "effective_steps": {
+      "description": "Verified remediation steps that worked in practice.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Effective Steps",
+      "type": "array"
+    },
+    "ext": {
+      "additionalProperties": true,
+      "description": "Forward-compatible extension map preserved across skew.",
+      "title": "Ext",
+      "type": "object"
+    },
+    "incident_id": {
+      "minLength": 1,
+      "title": "Incident Id",
+      "type": "string"
+    },
+    "investigation_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Optional specific AI investigation run being rated.",
+      "title": "Investigation Id"
+    },
+    "label": {
+      "enum": [
+        "accurate",
+        "false_positive",
+        "wrong_rca",
+        "unhelpful_checklist"
+      ],
+      "title": "Label",
+      "type": "string"
+    },
+    "notes": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Notes"
+    },
+    "schema": {
+      "default": "1.0",
+      "description": "Semantic major.minor contract version (e.g., '1.0').",
+      "title": "Schema",
+      "type": "string"
+    },
+    "submitted_at": {
+      "description": "ISO-8601 UTC submission timestamp.",
+      "minLength": 1,
+      "title": "Submitted At",
+      "type": "string"
+    },
+    "verified_by_engineer": {
+      "default": false,
+      "description": "Only True allows promotion into Qdrant incident_cases.",
+      "title": "Verified By Engineer",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "incident_id",
+    "label",
+    "submitted_at"
+  ],
+  "title": "OperatorFeedbackV1",
+  "type": "object"
+}

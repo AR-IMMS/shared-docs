@@ -20,12 +20,13 @@ paths:
       operationId: ingestGrafanaAlerts
       summary: Ingest Grafana Unified Alerting webhook payload
       description: |
-        F3-BR-03 compliant ingress. Normalizes Grafana alerts, deduplicates by
-        `fingerprint`, links each alert deterministically to `asset_ref` (or sets
-        `link_status=UNRESOLVED`), correlates via temporal + Asset Graph
-        distance (`d <= 2`, pluggable `PairwiseAdjudicatorPort`), creates/updates
-        `IncidentCandidate` episodes, and notifies the Recovery Watcher when
-        alerts resolve.
+        F3-BR-03 compliant ingress. Authenticated via static bearer token
+        `MONITORING_GRAFANA_WEBHOOK_TOKEN` (fail-closed timing-safe check).
+        Normalizes Grafana alerts, deduplicates by `fingerprint`, links each
+        alert deterministically to `asset_ref` (or sets `link_status=UNRESOLVED`),
+        correlates via temporal + Asset Graph causal distance (pluggable
+        `PairwiseAdjudicatorPort`), creates/updates `IncidentCandidate`
+        episodes, and notifies the Recovery Watcher when alerts resolve.
       security:
         - ServiceAccessToken: []
       parameters:
@@ -795,12 +796,14 @@ components:
     AlertIngestResult:
       type: object
       additionalProperties: false
-      required: [received, deduplicated, linked, unresolved, affected_incident_ids]
+      required: [received, deduplicated, linked, unresolved, suppressed, ignored, affected_incident_ids]
       properties:
         received: { type: integer, minimum: 0 }
         deduplicated: { type: integer, minimum: 0 }
         linked: { type: integer, minimum: 0 }
         unresolved: { type: integer, minimum: 0 }
+        suppressed: { type: integer, minimum: 0 }
+        ignored: { type: integer, minimum: 0 }
         affected_incident_ids:
           type: array
           items: { type: string }
