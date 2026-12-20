@@ -515,7 +515,7 @@ components:
     ServiceAccessToken:
       type: http
       scheme: bearer
-      bearerFormat: JWT
+      description: Static bearer service token validated by fail-closed guards (`MONITORING_GRAFANA_WEBHOOK_TOKEN` or `MONITORING_SRE_AGENT_TOKEN`).
 
   parameters:
     IdempotencyKeyHeader:
