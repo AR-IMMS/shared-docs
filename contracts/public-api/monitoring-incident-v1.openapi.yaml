@@ -291,6 +291,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/IncidentSingleResponse'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
   /api/v1/incidents/{incident_id}/investigate:
     post:
@@ -382,13 +386,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/IncidentSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
   /api/v1/incidents/{incident_id}/ticket-draft:
     post:
       operationId: prepareIncidentTicketDraft
       summary: Prepare reviewed Draft Ticket for Flow 04 creation (F3-BR-09)
       description: |
-        Only allowed for Confirmed Incidents (`OPEN` / `INVESTIGATING`). Returns
+        Only allowed for Confirmed active Incidents (`OPEN` / `INVESTIGATING` / `REMEDIATING`). Returns
         the `draft_id` + `revision` consumed by `TicketWorkflowLinksPort.reviewedDraft`.
       security:
         - HumanAccessToken: []
