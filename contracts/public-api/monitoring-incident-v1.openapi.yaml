@@ -9,9 +9,9 @@ info:
     Maintenance Activity execution synced with Flow 04 TicketWorkflowLinksPort).
 
     Implementation note: `/api/v1/monitoring/alerts*` and `/api/v1/incidents*`
-    (including `/api/v1/incidents/stream` SSE) are implemented in `core-backend`.
-    `/api/v1/maintenance-activities*` endpoints remain planned/not yet implemented
-    in `core-backend` controllers.
+    (including `/api/v1/incidents/stream` SSE, `/investigate`, and `/feedback`)
+    are implemented in `core-backend`. Maintenance Activity endpoints live in
+    `./maintenance-v1.openapi.yaml` (`/api/v1/maintenance-activities*`).
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 
 paths:
@@ -292,6 +292,70 @@ paths:
               schema:
                 $ref: '#/components/schemas/IncidentSingleResponse'
 
+  /api/v1/incidents/{incident_id}/investigate:
+    post:
+      operationId: retryIncidentInvestigation
+      summary: Queue a manual AI investigation retry (`OPEN` | `INVESTIGATING`)
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [incident:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/IncidentIdPath'
+      responses:
+        '202':
+          description: Investigation run queued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IncidentSingleResponse'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/incidents/{incident_id}/feedback:
+    post:
+      operationId: submitIncidentFeedback
+      summary: Submit engineer feedback for an Incident investigation (knowledge flywheel)
+      description: |
+        Emits `incidents.feedback.submitted` (v1) to the outbox aligned with
+        `OperatorFeedbackV1`. Only records with `verified_by_engineer=true` are
+        promoted into Qdrant `incident_cases`.
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [incident:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/IncidentIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitIncidentFeedbackRequest'
+      responses:
+        '201':
+          description: Feedback event emitted.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/IncidentFeedbackAck'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
   /api/v1/incidents/{incident_id}/investigations:
     post:
       operationId: submitInvestigationReport
@@ -368,7 +432,7 @@ paths:
   /api/v1/incidents/{incident_id}/resolve:
     post:
       operationId: resolveIncident
-      summary: Operator explicitly resolves Incident (`VERIFYING` -> `RESOLVED`, BR-11)
+      summary: Operator resolves Incident proactively (`OPEN` | `INVESTIGATING` | `REMEDIATING` | `VERIFYING` -> `RESOLVED`, BR-11)
       security:
         - HumanAccessToken: []
       x-required-permissions: [incident:manage]
@@ -430,274 +494,6 @@ paths:
         '409':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
-  /api/v1/maintenance-activities:
-    get:
-      operationId: listMaintenanceActivities
-      summary: List Maintenance Activities filterable by ticket_id, incident_id, or status
-      security:
-        - HumanAccessToken: []
-        - ServiceAccessToken: []
-      x-required-permissions: [maintenance:read]
-      parameters:
-        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
-        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/Cursor'
-        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/PageSize'
-        - name: ticket_id
-          in: query
-          required: false
-          schema: { type: integer, minimum: 1 }
-        - name: incident_id
-          in: query
-          required: false
-          schema: { type: string }
-        - name: status
-          in: query
-          required: false
-          schema: { $ref: '#/components/schemas/MaintenanceStatus' }
-      responses:
-        '200':
-          description: Paginated list of Maintenance Activities.
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: './core-api-baseline.openapi.yaml#/components/schemas/ListResponse'
-                  - type: object
-                    required: [data]
-                    properties:
-                      data:
-                        type: array
-                        items: { $ref: '#/components/schemas/MaintenanceActivity' }
-        '400':
-          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
-        '401':
-          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
-        '403':
-          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
-    post:
-      operationId: createMaintenanceActivity
-      summary: Create a Ticket-driven Maintenance Activity (BR-01, BR-04)
-      description: |
-        Creates an Activity in `PLANNED` state referencing a valid Flow 04
-        `ticket_id`, optional `incident_id`, affected `asset_ids`, and either a
-        Runbook SOP or human-reviewed AI checklist steps. Automatically transitions
-        a linked `INVESTIGATING` Incident to `REMEDIATING`.
-      security:
-        - HumanAccessToken: []
-      x-required-permissions: [maintenance:manage]
-      parameters:
-        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
-        - $ref: '#/components/parameters/IdempotencyKeyHeader'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateMaintenanceActivityRequest'
-      responses:
-        '201':
-          description: Maintenance Activity created (`PLANNED`).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MaintenanceSingleResponse'
-        '400':
-          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
-        '409':
-          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
-
-  /api/v1/maintenance-activities/{activity_id}:
-    get:
-      operationId: getMaintenanceActivity
-      summary: Retrieve Maintenance Activity and checklist progress
-      security:
-        - HumanAccessToken: []
-        - ServiceAccessToken: []
-      x-required-permissions: [maintenance:read]
-      parameters:
-        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
-        - $ref: '#/components/parameters/ActivityIdPath'
-      responses:
-        '200':
-          description: Maintenance Activity detail.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MaintenanceSingleResponse'
-
-  /api/v1/maintenance-activities/{activity_id}/start:
-    post:
-      operationId: startMaintenanceActivity
-      summary: Technician starts Maintenance Activity (`PLANNED` -> `IN_PROGRESS`)
-      security:
-        - HumanAccessToken: []
-      x-required-permissions: [maintenance:execute]
-      parameters:
-        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
-        - $ref: '#/components/parameters/IdempotencyKeyHeader'
-        - $ref: '#/components/parameters/ActivityIdPath'
-      responses:
-        '200':
-          description: Activity started.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MaintenanceSingleResponse'
-        '404':
-          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
-        '409':
-          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
-
-  /api/v1/maintenance-activities/{activity_id}/steps/{step_id}:
-    post:
-      operationId: recordMaintenanceStepResult
-      summary: Record step verification/execution notes while `IN_PROGRESS` (BR-07)
-      security:
-        - HumanAccessToken: []
-      x-required-permissions: [maintenance:execute]
-      parameters:
-        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
-        - $ref: '#/components/parameters/IdempotencyKeyHeader'
-        - $ref: '#/components/parameters/ActivityIdPath'
-        - name: step_id
-          in: path
-          required: true
-          schema: { type: string, minLength: 1 }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [status]
-              properties:
-                status: { type: string, enum: [DONE, SKIPPED, FAILED] }
-                note: { type: string, maxLength: 2000 }
-                evidence_refs:
-                  type: array
-                  items: { type: string }
-      responses:
-        '200':
-          description: Step recorded.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MaintenanceSingleResponse'
-        '404':
-          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
-        '409':
-          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
-
-  /api/v1/maintenance-activities/{activity_id}/complete:
-    post:
-      operationId: completeMaintenanceActivity
-      summary: Technician completes Activity (`IN_PROGRESS` -> `COMPLETED`, BR-08)
-      description: |
-        Records truthful outcome (`RESOLVED`, `PARTIAL`, `UNRESOLVED`,
-        `NO_ACTION_NEEDED`). Does NOT automatically close the Ticket or resolve
-        the Incident (BR-11).
-      security:
-        - HumanAccessToken: []
-      x-required-permissions: [maintenance:execute]
-      parameters:
-        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
-        - $ref: '#/components/parameters/IdempotencyKeyHeader'
-        - $ref: '#/components/parameters/ActivityIdPath'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [outcome, summary]
-              properties:
-                outcome:
-                  type: string
-                  enum: [RESOLVED, PARTIAL, UNRESOLVED, NO_ACTION_NEEDED]
-                summary: { type: string, minLength: 1, maxLength: 4000 }
-                evidence_refs:
-                  type: array
-                  items: { type: string }
-      responses:
-        '200':
-          description: Activity completed.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MaintenanceSingleResponse'
-        '404':
-          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
-        '409':
-          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
-
-  /api/v1/maintenance-activities/{activity_id}/abort:
-    post:
-      operationId: abortMaintenanceActivity
-      summary: Technician aborts Activity (`IN_PROGRESS` -> `ABORTED`, BR-13)
-      security:
-        - HumanAccessToken: []
-      x-required-permissions: [maintenance:execute]
-      parameters:
-        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
-        - $ref: '#/components/parameters/IdempotencyKeyHeader'
-        - $ref: '#/components/parameters/ActivityIdPath'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [reason]
-              properties:
-                reason: { type: string, minLength: 1, maxLength: 2000 }
-      responses:
-        '200':
-          description: Activity aborted.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MaintenanceSingleResponse'
-        '404':
-          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
-        '409':
-          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
-
-  /api/v1/maintenance-activities/{activity_id}/cancel:
-    post:
-      operationId: cancelMaintenanceActivity
-      summary: Operator or Technician cancels a planned Activity (`PLANNED` -> `CANCELLED`, Flow 05 §6)
-      security:
-        - HumanAccessToken: []
-      x-required-permissions: [maintenance:manage]
-      parameters:
-        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
-        - $ref: '#/components/parameters/IdempotencyKeyHeader'
-        - $ref: '#/components/parameters/ActivityIdPath'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [reason]
-              properties:
-                reason: { type: string, minLength: 1, maxLength: 2000 }
-      responses:
-        '200':
-          description: Activity cancelled.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MaintenanceSingleResponse'
-        '404':
-          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
-        '409':
-          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
-
 components:
   securitySchemes:
     HumanAccessToken:
@@ -721,11 +517,6 @@ components:
         maxLength: 255
     IncidentIdPath:
       name: incident_id
-      in: path
-      required: true
-      schema: { type: string, minLength: 1, maxLength: 128 }
-    ActivityIdPath:
-      name: activity_id
       in: path
       required: true
       schema: { type: string, minLength: 1, maxLength: 128 }
@@ -838,6 +629,11 @@ components:
         investigation_id: { type: string }
         model: { type: string }
         graph_version: { type: [string, 'null'] }
+        status: { type: string, enum: [ok, degraded, abstain] }
+        snapshot_id: { type: [string, 'null'] }
+        summary: { type: [string, 'null'] }
+        worklog_draft: { type: [string, 'null'] }
+        release_id: { type: [string, 'null'] }
         hypotheses:
           type: array
           items:
@@ -899,6 +695,11 @@ components:
         - type: object
           required: [alerts, blast_radius_asset_refs, investigations, maintenance_activity_ids]
           properties:
+            severity_overridden: { type: boolean }
+            dismiss_reason: { type: [string, 'null'] }
+            resolution_summary: { type: [string, 'null'] }
+            closure_note: { type: [string, 'null'] }
+            last_alert_at: { type: string, format: date-time }
             alerts:
               type: array
               items: { $ref: '#/components/schemas/NormalizedAlert' }
@@ -930,67 +731,52 @@ components:
           items: { type: string }
         created_at: { type: string, format: date-time }
 
-    MaintenanceStatus:
-      type: string
-      enum: [PLANNED, IN_PROGRESS, COMPLETED, CANCELLED, ABORTED]
-
-    CreateMaintenanceActivityRequest:
+    SubmitIncidentFeedbackRequest:
       type: object
       additionalProperties: false
-      required: [ticket_id, title, asset_ids, checklist]
+      required: [label]
       properties:
-        ticket_id: { type: integer, minimum: 1 }
-        incident_id: { type: [string, 'null'] }
-        title: { type: string, minLength: 1, maxLength: 200 }
-        runbook_ref: { type: [string, 'null'] }
-        asset_ids:
+        investigation_id: { type: [string, 'null'], maxLength: 128 }
+        label:
+          type: string
+          enum: [accurate, false_positive, wrong_rca, unhelpful_checklist]
+        confirmed_root_cause: { type: [string, 'null'], maxLength: 2000 }
+        effective_steps:
           type: array
-          minItems: 1
-          items: { type: string }
-        checklist:
-          type: array
-          minItems: 1
-          items:
-            type: object
-            required: [step_id, title]
-            properties:
-              step_id: { type: string }
-              title: { type: string }
-              runbook_ref: { type: [string, 'null'] }
+          maxItems: 50
+          items: { type: string, minLength: 1, maxLength: 500 }
+        verified_by_engineer: { type: boolean, default: false }
+        notes: { type: [string, 'null'], maxLength: 4000 }
 
-    MaintenanceActivity:
+    IncidentFeedbackAck:
       type: object
       additionalProperties: false
-      required: [activity_id, ticket_id, title, status, asset_ids, checklist, created_at, updated_at]
+      required: [incident_id, label, verified_by_engineer, submitted_at, event_id]
       properties:
-        activity_id: { type: string }
-        ticket_id: { type: integer }
-        incident_id: { type: [string, 'null'] }
-        title: { type: string }
-        status: { $ref: '#/components/schemas/MaintenanceStatus' }
-        outcome:
-          type: [string, 'null']
-          enum: [RESOLVED, PARTIAL, UNRESOLVED, NO_ACTION_NEEDED, null]
-        runbook_ref: { type: [string, 'null'] }
-        asset_ids:
-          type: array
-          items: { type: string }
-        checklist:
-          type: array
-          items:
-            type: object
-            required: [step_id, title, status]
-            properties:
-              step_id: { type: string }
-              title: { type: string }
-              runbook_ref: { type: [string, 'null'] }
-              status: { type: string, enum: [PENDING, DONE, SKIPPED, FAILED] }
-              note: { type: [string, 'null'] }
-              evidence_refs:
-                type: array
-                items: { type: string }
-        created_at: { type: string, format: date-time }
-        updated_at: { type: string, format: date-time }
+        incident_id: { type: string }
+        investigation_id: { type: [string, 'null'] }
+        label:
+          type: string
+          enum: [accurate, false_positive, wrong_rca, unhelpful_checklist]
+        verified_by_engineer: { type: boolean }
+        submitted_at: { type: string, format: date-time }
+        event_id: { type: string }
+
+    IncidentSseEvent:
+      type: object
+      description: Payload shape streamed on `/api/v1/incidents/stream`.
+      required: [event_id, incident_id, occurred_at]
+      properties:
+        event_id: { type: string }
+        incident_id: { type: string }
+        occurred_at: { type: string, format: date-time }
+        previous_status: { $ref: '#/components/schemas/IncidentStatus' }
+        status: { $ref: '#/components/schemas/IncidentStatus' }
+        investigation_id: { type: string }
+        retry: { type: boolean }
+        model: { type: string }
+        top_root_asset_ref: { type: [string, 'null'] }
+        failure_code: { type: string }
 
     IncidentSingleResponse:
       allOf:
@@ -999,11 +785,3 @@ components:
           required: [data]
           properties:
             data: { $ref: '#/components/schemas/IncidentDetail' }
-
-    MaintenanceSingleResponse:
-      allOf:
-        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
-        - type: object
-          required: [data]
-          properties:
-            data: { $ref: '#/components/schemas/MaintenanceActivity' }
