@@ -212,6 +212,55 @@ paths:
         '409': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
         '503': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
 
+  /api/v1/asset-topology/assets/{asset_id}/maintenance-state:
+    parameters:
+      - name: asset_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 128 }
+    post:
+      operationId: updateAssetMaintenanceState
+      summary: Manually transition an Asset between ACTIVE and MAINTENANCE (audited)
+      description: |
+        Allows authorized operators (`maintenance:manage`) to manually unlock a
+        `MAINTENANCE` asset back to `ACTIVE` (for example after an `ABORTED`
+        maintenance activity) or lock an `ACTIVE` asset. Both `reason` and
+        `request_id` are recorded in `AuditFactV2`.
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [maintenance:manage]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [target_state, reason]
+              properties:
+                target_state: { type: string, enum: [ACTIVE, MAINTENANCE] }
+                reason: { type: string, minLength: 1, maxLength: 1000 }
+                ticket_id: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: Asset maintenance state updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, name, lifecycle_state, reason, ticket_id]
+                properties:
+                  id: { type: string }
+                  name: { type: string }
+                  lifecycle_state: { type: string, enum: [ACTIVE, MAINTENANCE, RETIRED] }
+                  reason: { type: string }
+                  ticket_id: { type: [string, 'null'] }
+        '400': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '401': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '403': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '404': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+        '409': { $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem }
+
   /api/v1/asset-topology/data-centers/default:
     get:
       operationId: getDefaultDataCenter

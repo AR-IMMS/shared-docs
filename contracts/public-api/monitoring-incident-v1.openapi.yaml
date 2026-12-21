@@ -643,6 +643,33 @@ components:
         graph_version: { type: [string, 'null'] }
         status: { type: string, enum: [ok, degraded, abstain] }
         snapshot_id: { type: [string, 'null'] }
+        onset_at: { type: [string, 'null'], format: date-time }
+        timeline:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            required: [asset_ref, signal_type, signal_name, onset_at, score, deviation]
+            properties:
+              asset_ref: { type: string }
+              signal_type: { type: string, enum: [metric, log, trace, event] }
+              signal_name: { type: string }
+              onset_at: { type: string, format: date-time }
+              score: { type: number, minimum: 0.0, maximum: 1.0 }
+              deviation: { type: string }
+        rag_abstained: { type: boolean }
+        abstain_reason: { type: [string, 'null'] }
+        citations:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [doc_id]
+            properties:
+              doc_id: { type: string }
+              title: { type: [string, 'null'] }
+              source_uri: { type: [string, 'null'] }
+              score: { type: [number, 'null'] }
         summary: { type: [string, 'null'] }
         worklog_draft: { type: [string, 'null'] }
         release_id: { type: [string, 'null'] }
