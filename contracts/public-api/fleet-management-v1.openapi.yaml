@@ -6,7 +6,7 @@ info:
     Consolidated public REST API exposed by `core-backend` (NestJS) for Fleet
     Identity, Inventory, Configuration, Rollout, and Day-2 Operations:
     - Fleet Bootstrap (public CA certificates and one-liner install scripts)
-    - Enrollment Invitations (`POST /api/v1/fleet/invitations`, `DELETE /api/v1/fleet/invitations/{invitationId}`)
+    - Enrollment Invitations (`GET /api/v1/fleet/invitations`, `POST /api/v1/fleet/invitations`, `DELETE /api/v1/fleet/invitations/{invitationId}`)
     - Agent Inventory, Summary, Runtime & Compatibility (`GET /api/v1/fleet/agents*`, `GET /runtime`, `POST /compatibility-check`)
     - Asset Associations (`GET /api/v1/fleet/asset-associations*`, `POST .../unlink`)
     - Configuration Catalog, Templates, Composer & Revisions (`GET /catalog/components`, `/templates*`, `POST /composer/compile`, `/revisions*`)
@@ -131,6 +131,68 @@ paths:
         '503':
           $ref: '#/components/responses/Problem'
   /api/v1/fleet/invitations:
+    get:
+      tags:
+        - Enrollment Invitations
+      operationId: listFleetInvitations
+      summary: List enrollment invitations (secret-free metadata)
+      description: |
+        Returns paginated, secret-free enrollment invitation metadata so the UI can recover
+        pending invitations after closing or reloading the enrollment modal.
+        Never returns `invitation_token` or `token_hash`.
+      x-required-permissions:
+        - fleet:read
+      security:
+        - HumanAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/NodeIdQuery'
+        - name: cursor
+          in: query
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]+$
+        - $ref: '#/components/parameters/EnrollmentLimitQuery'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum:
+              - PENDING
+              - REDEEMED
+              - CANCELLED
+              - EXPIRED
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - meta
+                  - pagination
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FleetInvitationSummary'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+                  pagination:
+                    $ref: '#/components/schemas/CursorPagination'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '502':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
     post:
       tags:
         - Enrollment Invitations
@@ -285,6 +347,48 @@ paths:
             enum:
               - ACTIVE
               - REVOKED
+        - name: search
+          in: query
+          description: Case-insensitive substring filter over agent_id, hostname, primary_ip, ip_addresses, and Asset name.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+        - name: connectivity
+          in: query
+          schema:
+            type: string
+            enum:
+              - ONLINE
+              - OFFLINE
+        - name: config_state
+          in: query
+          schema:
+            type: string
+            enum:
+              - UNASSIGNED
+              - PENDING
+              - CONVERGED
+              - ERROR
+        - name: os
+          in: query
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+        - name: env
+          in: query
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+        - name: managed_by
+          in: query
+          schema:
+            type: string
+            enum:
+              - MANUAL
+              - POLICY
       responses:
         '200':
           description: Successful operation
@@ -431,6 +535,22 @@ paths:
                       live:
                         type: boolean
                       os:
+                        type: string
+                      os_version:
+                        type: string
+                      cpu_arch:
+                        type: string
+                      vendor:
+                        type: string
+                      serial_number:
+                        type: string
+                      primary_ip:
+                        type: string
+                      ip_addresses:
+                        type: array
+                        items:
+                          type: string
+                      hostname:
                         type: string
                       env:
                         type: string
@@ -1080,6 +1200,7 @@ paths:
                             - supported_signals
                             - json_schema
                             - supervisor_managed
+                            - platforms
                           properties:
                             kind:
                               type: string
@@ -1150,6 +1271,7 @@ paths:
                         - description
                         - params_schema
                         - required_components
+                        - platforms
                       properties:
                         template_id:
                           type: string
@@ -3000,6 +3122,7 @@ components:
             - active_nodes
             - recently_enrolled_24h
             - by_trust_status
+            - pending_invitations
           properties:
             total_agents:
               type: integer
@@ -3023,6 +3146,9 @@ components:
                 REVOKED:
                   type: integer
                   minimum: 0
+            pending_invitations:
+              type: integer
+              minimum: 0
         connectivity:
           type: object
           additionalProperties: false
@@ -3082,9 +3208,21 @@ components:
     FleetAgentView:
       type: object
       required:
-        - node
         - agent_id
+        - node
+        - hostname
+        - primary_ip
+        - os
+        - os_version
+        - env
+        - collector_version
+        - started_at
         - trust_status
+        - connectivity
+        - last_seen_at
+        - config_state
+        - managed_by
+        - policy
         - asset_association
       properties:
         node:
@@ -3124,6 +3262,117 @@ components:
                     - ACTIVE
                     - REVOKED
             - type: 'null'
+        connectivity:
+          type: string
+          enum:
+            - ONLINE
+            - OFFLINE
+        last_seen_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        config_state:
+          type: string
+          enum:
+            - UNASSIGNED
+            - PENDING
+            - CONVERGED
+            - ERROR
+        os:
+          type:
+            - string
+            - 'null'
+        os_version:
+          type:
+            - string
+            - 'null'
+        env:
+          type:
+            - string
+            - 'null'
+        hostname:
+          type:
+            - string
+            - 'null'
+        primary_ip:
+          type:
+            - string
+            - 'null'
+        collector_version:
+          type:
+            - string
+            - 'null'
+        started_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        managed_by:
+          type:
+            - string
+            - 'null'
+          enum:
+            - MANUAL
+            - POLICY
+            - null
+        policy:
+          oneOf:
+            - type: object
+              required:
+                - id
+                - name
+              properties:
+                id:
+                  type: string
+                name:
+                  type: string
+            - type: 'null'
+    FleetInvitationSummary:
+      type: object
+      required:
+        - invitation_id
+        - status
+        - expires_at
+        - created_by
+        - node
+      properties:
+        invitation_id:
+          type: string
+        status:
+          type: string
+          enum:
+            - PENDING
+            - REDEEMED
+            - CANCELLED
+            - EXPIRED
+            - UNKNOWN
+        expires_at:
+          type: string
+          format: date-time
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        node:
+          type: object
+          required:
+            - id
+            - name
+          properties:
+            id:
+              type: string
+            name:
+              type:
+                - string
+                - 'null'
+        target_agent_id:
+          type: string
+        agent_id:
+          type: string
+        enrollment_id:
+          type: string
     AssetAssociation:
       type: object
       required:
@@ -3428,6 +3677,7 @@ components:
         - policy_id
         - name
         - selector
+        - priority
         - desired_revision_id
         - enabled
         - created_by

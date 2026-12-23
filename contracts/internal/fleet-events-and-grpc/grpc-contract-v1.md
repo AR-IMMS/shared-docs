@@ -49,7 +49,7 @@ At most one active enrollment per Agent and per associated Node. Revocation keep
 
 Use `x-request-id` (lowercase gRPC metadata) for correlation. Default deadline: 5 s (configurable); bounded retry for reads and idempotent commands on transient unavailability only.
 
-## 3. `arimms.fleet.v1.FleetService` (7 RPCs)
+## 3. `arimms.fleet.v1.FleetService` (8 RPCs)
 
 ### `CreateInvitation`
 
@@ -64,17 +64,23 @@ Use `x-request-id` (lowercase gRPC metadata) for correlation. Default deadline: 
 - **Response:** `{}` (`CancelInvitationResponse`).
 - **Behavior:** Atomically invalidates a `PENDING` invitation and erases its replay escrow without revoking any enrollment. Already cancelled or expired returns `OK`; unknown `invitation_id` returns `NOT_FOUND`; already exchanged invitation returns `FAILED_PRECONDITION`. Mapped by Core `DELETE /api/v1/fleet/invitations/{invitationId}` → `204 No Content`.
 
+### `ListInvitations`
+
+- **Request:** `{ optional cursor, optional uint32 limit (1..50, default 20), optional EnrollmentOperationStatus status, optional string node_id }`.
+- **Response:** `{ repeated InvitationSummary items, optional string next_cursor }` where `InvitationSummary` = `{ invitation_id, node_id, status, expires_at, optional target_agent_id, optional agent_id, optional enrollment_id, created_by, optional created_at }`.
+- **Behavior:** Ascending `invitation_id` cursor pagination returning secret-free metadata (`token_hash` and `invitation_token` are never projected or returned). Effective `PENDING` vs `EXPIRED` status is evaluated against `expires_at > now`.
+
 ### `GetAgent`
 
 - **Request:** `{ agent_id }`.
-- **Response:** `{ AgentView agent }` where `AgentView` = `{ agent_id, optional enrollment_id, optional node_id, TrustStatus trust_status }` (`ACTIVE | REVOKED | UNKNOWN`).
-- **Behavior:** Returns one representative view rooted at the Agent registry: active enrollment if present, otherwise latest revoked enrollment (`enrolled_at DESC, enrollment_id DESC`); `UNKNOWN` if no enrollments exist. Multiple active enrollments return `FAILED_PRECONDITION`.
+- **Response:** `{ AgentView agent }` where `AgentView` = `{ agent_id, optional enrollment_id, optional node_id, TrustStatus trust_status, optional ConnectivityStatus connectivity, optional os, optional os_version, optional env, optional hostname, optional primary_ip, optional ManagedByStatus managed_by, optional last_seen_at, optional ConfigState config_state, optional collector_version, optional started_at, optional AgentPolicyRef policy }`.
+- **Behavior:** Returns one representative view rooted at the Agent registry: active enrollment if present, otherwise latest revoked enrollment (`enrolled_at DESC, enrollment_id DESC`); `UNKNOWN` if no enrollments exist. Observation and assignment enrichment match `ListAgents`. Multiple active enrollments return `FAILED_PRECONDITION`.
 
 ### `ListAgents`
 
-- **Request:** `{ optional cursor, optional uint32 limit (1..50, default 20), optional node_id, optional TrustStatus trust_status (ACTIVE | REVOKED) }`.
-- **Response:** `{ repeated AgentView items, optional string next_cursor }`.
-- **Behavior:** Ascending `agent_id` order, cursor-paginated, one representative `AgentView` per registered Agent.
+- **Request:** `{ optional cursor, optional uint32 limit (1..50, default 20), optional node_id, optional TrustStatus trust_status (ACTIVE | REVOKED), optional string search, optional ConnectivityStatus connectivity (ONLINE | OFFLINE), optional string os, optional string env, optional ManagedByStatus managed_by (MANUAL | POLICY), repeated string search_node_ids, optional ConfigState config_state (UNASSIGNED | PENDING | CONVERGED | ERROR) }`.
+- **Response:** `{ repeated AgentView items, optional string next_cursor }` where `AgentView` carries `connectivity`, `last_seen_at`, `config_state`, `managed_by`, `policy`, `os`, `os_version`, `env`, `hostname`, `primary_ip`, `collector_version`, and `started_at` (observation fields gated on matching active `enrollment_id`).
+- **Behavior:** Ascending `agent_id` order, cursor-paginated, one representative `AgentView` per registered Agent. `search` matches case-insensitively across `agent_id`, `hostname`, `primary_ip`, `ip_addresses`, and `search_node_ids` (resolved from Core Asset names).
 
 ### `GetActiveAgentByNode`
 
@@ -91,7 +97,7 @@ Use `x-request-id` (lowercase gRPC metadata) for correlation. Default deadline: 
 ### `GetInventorySummary`
 
 - **Request:** `{}` (`GetInventorySummaryRequest`).
-- **Response:** `{ generated_at, lifecycle { total_agents, active_nodes, recently_enrolled_24h, by_trust_status { active, revoked } }, connectivity { by_status { online, offline }, online_rate, stale_24h }, configuration { by_state { converged, pending, error, unassigned } } }`.
+- **Response:** `{ generated_at, lifecycle { total_agents, active_nodes, recently_enrolled_24h, by_trust_status { active, revoked }, pending_invitations }, connectivity { by_status { online, offline }, online_rate, stale_24h }, configuration { by_state { converged, pending, error, unassigned } } }`.
 - **Behavior:** Computed via a single MongoDB `$facet` aggregation rooted in `identity_agents`. Fails closed (`FAILED_PRECONDITION`) if any agent has multiple `ACTIVE` enrollments or has no `ACTIVE`/`REVOKED` enrollment. Derives `ONLINE | OFFLINE` connectivity from `identity_agents.last_seen_at` (`< 90s` => `ONLINE`, otherwise `OFFLINE`), computes `online_rate = ONLINE / ACTIVE` rounded to 4 decimal places (`0` when `ACTIVE == 0`), and joins `fleet_assignments` for V2 `configuration.by_state` (`CONVERGED`, `PENDING`, `ERROR`, `UNASSIGNED`).
 - **Core Fail-Closed Invariants (`502 FLEET_INVALID_RESPONSE` if violated):**
   - `lifecycle.by_trust_status.active + lifecycle.by_trust_status.revoked == lifecycle.total_agents`
