@@ -42,6 +42,30 @@ service FleetService {
   // Returns an aggregated inventory summary across registered Fleet-managed Agents.
   rpc GetInventorySummary(GetInventorySummaryRequest)
       returns (GetInventorySummaryResponse);
+
+  // Lists enrollment invitations (secret-free metadata) with optional filters.
+  rpc ListInvitations(ListInvitationsRequest)
+      returns (ListInvitationsResponse);
+}
+
+enum ConnectivityStatus {
+  CONNECTIVITY_STATUS_UNSPECIFIED = 0;
+  CONNECTIVITY_STATUS_ONLINE = 1;
+  CONNECTIVITY_STATUS_OFFLINE = 2;
+}
+
+enum ManagedByStatus {
+  MANAGED_BY_STATUS_UNSPECIFIED = 0;
+  MANAGED_BY_STATUS_MANUAL = 1;
+  MANAGED_BY_STATUS_POLICY = 2;
+}
+
+enum ConfigState {
+  CONFIG_STATE_UNSPECIFIED = 0;
+  CONFIG_STATE_UNASSIGNED = 1;
+  CONFIG_STATE_PENDING = 2;
+  CONFIG_STATE_CONVERGED = 3;
+  CONFIG_STATE_ERROR = 4;
 }
 
 // Public operation vocabulary; stored REDEEMED maps to EXCHANGED.
@@ -102,6 +126,36 @@ message CancelInvitationRequest {
 // an exchanged invitation cannot be cancelled.
 message CancelInvitationResponse {}
 
+message ListInvitationsRequest {
+  // Exclusive Invitation ID cursor from the previous page; omit for first page.
+  optional string cursor = 1;
+  // Absent defaults to 20; allowed 1..50.
+  optional uint32 limit = 2;
+  // Absent means all statuses.
+  optional EnrollmentOperationStatus status = 3;
+  // Filters invitations associated with a Node.
+  optional string node_id = 4;
+  // Optional canonical lowercase UUID filter for targeted re-enrollment invitations.
+  optional string target_agent_id = 5;
+}
+
+message InvitationSummary {
+  string invitation_id = 1;
+  string node_id = 2;
+  EnrollmentOperationStatus status = 3;
+  google.protobuf.Timestamp expires_at = 4;
+  optional string target_agent_id = 5;
+  optional string agent_id = 6;
+  optional string enrollment_id = 7;
+  string created_by = 8;
+  google.protobuf.Timestamp created_at = 9;
+}
+
+message ListInvitationsResponse {
+  repeated InvitationSummary items = 1;
+  optional string next_cursor = 2;
+}
+
 message GetAgentRequest {
   // Canonical lowercase UUID, stable across authorized re-enrollment.
   string agent_id = 1;
@@ -109,6 +163,11 @@ message GetAgentRequest {
 
 message GetAgentResponse {
   AgentView agent = 1;
+}
+
+message AgentPolicyRef {
+  string id = 1;
+  string name = 2;
 }
 
 message AgentView {
@@ -119,6 +178,18 @@ message AgentView {
   // Node associated with the representative enrollment, if any.
   optional string node_id = 3;
   TrustStatus trust_status = 4;
+  optional ConnectivityStatus connectivity = 5;
+  optional string os = 6;
+  optional string env = 7;
+  optional string hostname = 8;
+  optional string primary_ip = 9;
+  optional ManagedByStatus managed_by = 10;
+  optional google.protobuf.Timestamp last_seen_at = 11;
+  optional ConfigState config_state = 12;
+  optional string collector_version = 13;
+  optional google.protobuf.Timestamp started_at = 14;
+  optional string os_version = 15;
+  optional AgentPolicyRef policy = 16;
 }
 
 message ListAgentsRequest {
@@ -130,6 +201,15 @@ message ListAgentsRequest {
   optional string node_id = 3;
   // Absent means all trust states. Only ACTIVE and REVOKED are valid filters.
   optional TrustStatus trust_status = 4;
+  // Case-insensitive substring filter over agent_id, hostname, primary_ip, and ip_addresses.
+  optional string search = 5;
+  optional ConnectivityStatus connectivity = 6;
+  optional string os = 7;
+  optional string env = 8;
+  optional ManagedByStatus managed_by = 9;
+  // Additional Node IDs matched by Core Asset name search; combined via OR with `search`.
+  repeated string search_node_ids = 10;
+  optional ConfigState config_state = 11;
 }
 
 message ListAgentsResponse {
@@ -189,6 +269,7 @@ message LifecycleSummary {
   uint64 active_nodes = 2;
   uint64 recently_enrolled_24h = 3;
   TrustStatusCounts by_trust_status = 4;
+  uint64 pending_invitations = 5;
 }
 
 message ConnectivitySummary {

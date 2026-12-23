@@ -157,24 +157,29 @@ stateDiagram-v2
        ```
 2. **`POST /api/v1/fleet/invitations`** (`fleet:rollout:execute`, header `Idempotency-Key`, sets `Cache-Control: no-store`)
    - Request: `{ "node_id": "<uuid>", "target_agent_id"?: "<uuid>" }` (`target_agent_id` is optional even for same-Node re-enrollment of a revoked Agent; pass it only to pin the invitation to a specific revoked `agent_id`)
-   - Response (`201 Created`): `{ "invitation_id": "<str>", "node_id": "<uuid>", "status": "PENDING", "expires_at"?: "<iso8601>", "invitation_token"?: "<secret>" }`
+   - Response (`201 Created`): `{ "invitation_id": "<str>", "node_id": "<uuid>", "status": "PENDING", "expires_at"?: "<iso8601>", "invitation_token"?: "<secret>", "commands"?: { "install": { "linux", "windows" }, "re_enroll": { "linux", "windows", "interactive" } } }`
      - `status`: `PENDING | REDEEMED | CANCELLED | EXPIRED | UNKNOWN` (`invitation_token` returned **only** while `PENDING` and unexpired; TTL = 600s; no `operation_id`).
-   - Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `404` (node not found), `409 NODE_NOT_ELIGIBLE | FLEET_CONFLICT`, `502 FLEET_INVALID_RESPONSE`, `503 FLEET_UNAVAILABLE`.
-3. **`DELETE /api/v1/fleet/invitations/:invitationId`** (`fleet:rollout:execute`)
+     - `commands` (present when `status == "PENDING"` and bootstrap origins are resolved): uses `<INVITATION_TOKEN>` placeholder — never embeds the raw secret in URLs or command strings.
+   - Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `404` (node not found), `409 NODE_NOT_ELIGIBLE | ACTIVE_INVITATION_EXISTS | FLEET_CONFLICT` (`ACTIVE_INVITATION_EXISTS` includes `existing_invitation_id` and `expires_at` when a different `Idempotency-Key` is sent while an unexpired `PENDING` invitation already exists for the same `node_id`), `502 FLEET_INVALID_RESPONSE`, `503 FLEET_UNAVAILABLE`.
+3. **`GET /api/v1/fleet/invitations`** (`fleet:read`)
+   - Query: `cursor?` (1..128), `limit?` (1..50, default 20), `node_id?` (uuid), `status?` (`PENDING | REDEEMED | CANCELLED | EXPIRED`), `target_agent_id?` (canonical lowercase uuid).
+   - Response (`200 OK`, paginated): `{ "invitation_id", "status", "expires_at", "created_by", "created_at"?, "node": { "id", "name": string | null }, "target_agent_id"?, "agent_id"?, "enrollment_id"? }[]` (secret-free: never returns `invitation_token`; use `status=PENDING` to recover pending invitations after closing the Enroll modal).
+4. **`DELETE /api/v1/fleet/invitations/:invitationId`** (`fleet:rollout:execute`)
    - Response (`204 No Content`): Cancels an unconsumed pending invitation without revoking any enrollment.
-4. **`GET /api/v1/fleet/asset-associations`** (`fleet:read`)
+5. **`GET /api/v1/fleet/asset-associations`** (`fleet:read`)
    - Query: `cursor?` (1..128), `limit?` (1..50, default 20), `node_id?` (uuid), `agent_id?` (uuid), `association_status?` (`ACTIVE | REVOKED`).
    - Response (`200 OK`, paginated): `{ "asset_association_id": "fleet:...", "invitation_id", "agent_id", "node_id", "association_status": "ACTIVE | REVOKED", "created_at", "revoked_at": string | null, "revocation_operation_id": string | null }[]` (`revocation_operation_id` is deprecated legacy metadata, `null` for V2 outbox-driven unlinks).
-5. **`GET /api/v1/fleet/asset-associations/:associationId`** (`fleet:read`, path `/^fleet:[A-Za-z0-9._:-]+$/`)
+6. **`GET /api/v1/fleet/asset-associations/:associationId`** (`fleet:read`, path `/^fleet:[A-Za-z0-9._:-]+$/`)
    - Response (`200 OK`): single `AssetAssociation` object; `404` if absent.
-6. **`POST /api/v1/fleet/asset-associations/:associationId/unlink`** (`fleet:ops:execute`)
-   - Response (`204 No Content`): Revokes active association atomically in Core, clears `Asset.agent_id`, and emits `fleet.agent.revoked` via NATS JetStream.
+7. **`POST /api/v1/fleet/asset-associations/:associationId/unlink`** (`fleet:ops:execute`)
+   - Response (`204 No Content`): Revokes active association atomically in Core, clears `Asset.agent_id`, emits `fleet.agent.revoked` via NATS JetStream as durable fallback, and invokes best-effort synchronous gRPC `FleetService/RevokeAgent` (~2.5s timeout) after commit so Fleet reflects `REVOKED`/`OFFLINE` immediately when reachable.
 
 ---
 
 ### 3.2 Agent Inventory, Summary, Runtime & Compatibility
 
 1. **`GET /api/v1/fleet/agents/summary`** (`fleet:read`)
+   - All `connectivity` (`ONLINE | OFFLINE`) and `configuration` (`CONVERGED | PENDING | ERROR | UNASSIGNED`) counts are evaluated strictly on `ACTIVE` agents using the exact same rules as `GET /api/v1/fleet/agents`.
    - Response (`200 OK`):
      ```json
      {
@@ -183,7 +188,8 @@ stateDiagram-v2
          "total_agents": 120,
          "active_nodes": 98,
          "recently_enrolled_24h": 6,
-         "by_trust_status": { "ACTIVE": 100, "REVOKED": 20 }
+         "by_trust_status": { "ACTIVE": 100, "REVOKED": 20 },
+         "pending_invitations": 3
        },
        "connectivity": {
          "by_status": { "ONLINE": 92, "OFFLINE": 8 },
@@ -196,11 +202,11 @@ stateDiagram-v2
      }
      ```
 2. **`GET /api/v1/fleet/agents`** (`fleet:read`)
-   - Query: `cursor?` (uuid), `limit?` (1..50, default 20), `node_id?` (uuid), `trust_status?` (`ACTIVE | REVOKED`).
-   - Response (`200 OK`, paginated): `[{ "agent_id", "trust_status": "ACTIVE | REVOKED | UNKNOWN", "node": { "id", "name": string | null } | null, "asset_association": { "asset_association_id", "association_status": "ACTIVE | REVOKED" } | null }]`.
-3. **`GET /api/v1/fleet/agents/:agentId`** (`fleet:read`) -> Response (`200 OK`): single `FleetAgentView` item (`404` if not found).
+   - Query: `cursor?` (uuid), `limit?` (1..50, default 20), `node_id?` (uuid), `trust_status?` (`ACTIVE | REVOKED`), `search?` (hostname, IP, `agent_id`, or Asset name), `connectivity?` (`ONLINE | OFFLINE`), `config_state?` (`UNASSIGNED | PENDING | CONVERGED | ERROR`), `managed_by?` (`MANUAL | POLICY`), `os?`, `env?`.
+   - Response (`200 OK`, paginated `FleetAgentView`): `[{ "agent_id", "node": { "id", "name": string | null } | null, "hostname": string | null, "primary_ip": string | null, "os": string | null, "os_version": string | null, "env": string | null, "collector_version": string | null, "started_at": string | null, "trust_status": "ACTIVE | REVOKED | UNKNOWN", "connectivity": "ONLINE | OFFLINE", "last_seen_at": string | null, "config_state": "UNASSIGNED | PENDING | CONVERGED | ERROR", "managed_by": "MANUAL | POLICY" | null, "policy": { "id", "name" } | null, "asset_association": { "asset_association_id", "association_status": "ACTIVE | REVOKED" } | null }]`.
+3. **`GET /api/v1/fleet/agents/:agentId`** (`fleet:read`) -> Response (`200 OK`): single `FleetAgentView` item with the exact same enriched fields (`404` if not found).
 4. **`GET /api/v1/fleet/agents/:agentId/runtime`** (`fleet:read`)
-   - Response (`200 OK`): `{ "agent_id", "live": boolean, "os"?, "env"?, "service_name"?, "service_version"?, "host_tags": Record<string,string>, "advertised_capabilities": string[], "available_components": { "hash"?, "complete": boolean, "items": [{ "kind", "type" }], "reported_at"? }, "configured_env_keys": string[] }`.
+   - Response (`200 OK`): `{ "agent_id", "live": boolean, "os"?, "os_version"?, "cpu_arch"?, "vendor"?, "serial_number"?, "primary_ip"?, "ip_addresses"?: string[], "hostname"?, "env"?, "service_name"?, "service_version"?, "host_tags": Record<string,string>, "advertised_capabilities": string[], "available_components": { "hash"?, "complete": boolean, "items": [{ "kind", "type" }], "reported_at"? }, "configured_env_keys": string[] }`.
 5. **`POST /api/v1/fleet/agents/:agentId/compatibility-check`** (`fleet:read`)
    - Request: `{ "revision_id"?: "<uuid>", "required_components"?: [{ "kind": "receiver|processor|exporter|extension|connector", "type": "<str>" }] }` (at least one required).
    - Response (`200 OK`): `{ "compatible": boolean, "reason": string, "missing": [{ "kind", "type" }], "missing_env_vars": string[] }` (3-layer pre-flight: runtime eligibility, components, and collector env keys -> `reason: "MISSING_ENV_VARS"` when missing).
