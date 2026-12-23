@@ -157,11 +157,12 @@ stateDiagram-v2
        ```
 2. **`POST /api/v1/fleet/invitations`** (`fleet:rollout:execute`, header `Idempotency-Key`, sets `Cache-Control: no-store`)
    - Request: `{ "node_id": "<uuid>", "target_agent_id"?: "<uuid>" }` (`target_agent_id` is optional even for same-Node re-enrollment of a revoked Agent; pass it only to pin the invitation to a specific revoked `agent_id`)
-   - Response (`201 Created`): `{ "invitation_id": "<str>", "node_id": "<uuid>", "status": "PENDING", "expires_at"?: "<iso8601>", "invitation_token"?: "<secret>" }`
+   - Response (`201 Created`): `{ "invitation_id": "<str>", "node_id": "<uuid>", "status": "PENDING", "expires_at"?: "<iso8601>", "invitation_token"?: "<secret>", "commands"?: { "install": { "linux", "windows" }, "re_enroll": { "linux", "windows", "interactive" } } }`
      - `status`: `PENDING | REDEEMED | CANCELLED | EXPIRED | UNKNOWN` (`invitation_token` returned **only** while `PENDING` and unexpired; TTL = 600s; no `operation_id`).
-   - Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `404` (node not found), `409 NODE_NOT_ELIGIBLE | FLEET_CONFLICT`, `502 FLEET_INVALID_RESPONSE`, `503 FLEET_UNAVAILABLE`.
+     - `commands` (present when `status == "PENDING"` and bootstrap origins are resolved): uses `<INVITATION_TOKEN>` placeholder — never embeds the raw secret in URLs or command strings.
+   - Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `404` (node not found), `409 NODE_NOT_ELIGIBLE | ACTIVE_INVITATION_EXISTS | FLEET_CONFLICT` (`ACTIVE_INVITATION_EXISTS` includes `existing_invitation_id` and `expires_at` when a different `Idempotency-Key` is sent while an unexpired `PENDING` invitation already exists for the same `node_id`), `502 FLEET_INVALID_RESPONSE`, `503 FLEET_UNAVAILABLE`.
 3. **`GET /api/v1/fleet/invitations`** (`fleet:read`)
-   - Query: `cursor?` (1..128), `limit?` (1..50, default 20), `node_id?` (uuid), `status?` (`PENDING | REDEEMED | CANCELLED | EXPIRED`).
+   - Query: `cursor?` (1..128), `limit?` (1..50, default 20), `node_id?` (uuid), `status?` (`PENDING | REDEEMED | CANCELLED | EXPIRED`), `target_agent_id?` (canonical lowercase uuid).
    - Response (`200 OK`, paginated): `{ "invitation_id", "status", "expires_at", "created_by", "created_at"?, "node": { "id", "name": string | null }, "target_agent_id"?, "agent_id"?, "enrollment_id"? }[]` (secret-free: never returns `invitation_token`; use `status=PENDING` to recover pending invitations after closing the Enroll modal).
 4. **`DELETE /api/v1/fleet/invitations/:invitationId`** (`fleet:rollout:execute`)
    - Response (`204 No Content`): Cancels an unconsumed pending invitation without revoking any enrollment.
@@ -171,7 +172,7 @@ stateDiagram-v2
 6. **`GET /api/v1/fleet/asset-associations/:associationId`** (`fleet:read`, path `/^fleet:[A-Za-z0-9._:-]+$/`)
    - Response (`200 OK`): single `AssetAssociation` object; `404` if absent.
 7. **`POST /api/v1/fleet/asset-associations/:associationId/unlink`** (`fleet:ops:execute`)
-   - Response (`204 No Content`): Revokes active association atomically in Core, clears `Asset.agent_id`, and emits `fleet.agent.revoked` via NATS JetStream.
+   - Response (`204 No Content`): Revokes active association atomically in Core, clears `Asset.agent_id`, emits `fleet.agent.revoked` via NATS JetStream as durable fallback, and invokes best-effort synchronous gRPC `FleetService/RevokeAgent` (~2.5s timeout) after commit so Fleet reflects `REVOKED`/`OFFLINE` immediately when reachable.
 
 ---
 

@@ -56,7 +56,7 @@ Use `x-request-id` (lowercase gRPC metadata) for correlation. Default deadline: 
 - **Request:** `{ node_id, actor_id, idempotency_key, optional uint32 requested_ttl_seconds, optional string target_agent_id }` (field 1 `operation_id` is `reserved`).
 - **Response:** `{ invitation_id, node_id, EnrollmentOperationStatus status, invitation_token, google.protobuf.Timestamp expires_at }` (field 1 `operation_id` is `reserved`).
 - **Enums:** `EnrollmentOperationStatus`: `PENDING`, `EXCHANGED`, `CANCELLED`, `EXPIRED`.
-- **Behavior:** Issues a pending one-use invitation for an eligible `node_id` (`TTL` default 600s, explicit 60–86400s). Ordinary invitation (`target_agent_id` absent) authorizes an unregistered Agent ID only; targeted invitation (`target_agent_id` present) requires an existing registered Agent with no active enrollment and its latest revoked enrollment on the same `node_id`. Same `idempotency_key` and normalized fingerprint replays the same pending `invitation_token` and `expires_at` while escrow is valid; changed fingerprint or consumed/cancelled/expired state returns `FAILED_PRECONDITION`.
+- **Behavior:** Issues a pending one-use invitation for an eligible `node_id` (`TTL` default 600s, explicit 60–86400s). Ordinary invitation (`target_agent_id` absent) authorizes an unregistered Agent ID only; targeted invitation (`target_agent_id` present) requires an existing registered Agent with no active enrollment and its latest revoked enrollment on the same `node_id`. Same `idempotency_key` and normalized fingerprint replays the same pending `invitation_token` and `expires_at` while escrow is valid; changed fingerprint or consumed/cancelled/expired state returns `FAILED_PRECONDITION`. When a new `idempotency_key` is received while an unexpired `PENDING` invitation (`expires_at > now`) already exists for the same `node_id`, returns `FAILED_PRECONDITION` with `google.rpc.ErrorInfo` (`domain: "fleet.arimms.internal"`, `reason: "ACTIVE_INVITATION_EXISTS"`, `metadata: { existing_invitation_id, expires_at }`).
 
 ### `CancelInvitation`
 
@@ -66,7 +66,7 @@ Use `x-request-id` (lowercase gRPC metadata) for correlation. Default deadline: 
 
 ### `ListInvitations`
 
-- **Request:** `{ optional cursor, optional uint32 limit (1..50, default 20), optional EnrollmentOperationStatus status, optional string node_id }`.
+- **Request:** `{ optional cursor, optional uint32 limit (1..50, default 20), optional EnrollmentOperationStatus status, optional string node_id, optional string target_agent_id }`.
 - **Response:** `{ repeated InvitationSummary items, optional string next_cursor }` where `InvitationSummary` = `{ invitation_id, node_id, status, expires_at, optional target_agent_id, optional agent_id, optional enrollment_id, created_by, optional created_at }`.
 - **Behavior:** Ascending `invitation_id` cursor pagination returning secret-free metadata (`token_hash` and `invitation_token` are never projected or returned). Effective `PENDING` vs `EXPIRED` status is evaluated against `expires_at > now`.
 
@@ -92,7 +92,7 @@ Use `x-request-id` (lowercase gRPC metadata) for correlation. Default deadline: 
 
 - **Request:** `{ agent_id, enrollment_id, node_id, reason }`.
 - **Response:** `{}` (`RevokeAgentResponse`).
-- **Behavior:** Idempotently revokes an enrolled Agent's active enrollment + scoped credentials (OpAMP & OTLP), cancels any pending invitations for `node_id`, and disconnects live OpAMP sessions. Accepts empty `agent_id` and `enrollment_id` when `node_id` is provided and only has `PENDING` invitations (when provided, `agent_id` and `enrollment_id` must both be set). `reason` records audit context (e.g., `MANUAL_UNLINK`, `ASSET_UNMAPPED`, `ASSET_RETIRED`, `ASSET_PURGED`). Primary async revocation path uses NATS JetStream (`fleet.agent.revoked`); `RevokeAgent` serves as the synchronous gRPC fallback when NATS is disabled.
+- **Behavior:** Idempotently revokes an enrolled Agent's active enrollment + scoped credentials (OpAMP & OTLP), cancels any pending invitations for `node_id`, and disconnects live OpAMP sessions. Accepts empty `agent_id` and `enrollment_id` when `node_id` is provided and only has `PENDING` invitations (when provided, `agent_id` and `enrollment_id` must both be set). `reason` records audit context (e.g., `MANUAL_UNLINK`, `ASSET_UNMAPPED`, `ASSET_RETIRED`, `ASSET_PURGED`). Primary async revocation path uses NATS JetStream (`fleet.agent.revoked`); `POST /api/v1/fleet/asset-associations/{associationId}/unlink` also invokes `RevokeAgent` synchronously on a best-effort short timeout (2.5s) immediately after committing the local MongoDB transaction + NATS outbox event, keeping NATS JetStream as durable retry fallback. `RevokeAgent` also serves as the synchronous gRPC fallback when NATS is disabled.
 
 ### `GetInventorySummary`
 

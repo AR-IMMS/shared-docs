@@ -135,6 +135,8 @@ message ListInvitationsRequest {
   optional EnrollmentOperationStatus status = 3;
   // Filters invitations associated with a Node.
   optional string node_id = 4;
+  // Optional canonical lowercase UUID filter for targeted re-enrollment invitations.
+  optional string target_agent_id = 5;
 }
 
 message InvitationSummary {

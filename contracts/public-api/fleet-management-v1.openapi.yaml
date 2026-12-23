@@ -163,6 +163,12 @@ paths:
               - REDEEMED
               - CANCELLED
               - EXPIRED
+        - name: target_agent_id
+          in: query
+          description: Optional canonical lowercase UUID filter for targeted re-enrollment invitations.
+          schema:
+            type: string
+            pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
       responses:
         '200':
           description: Successful operation
@@ -271,6 +277,36 @@ paths:
                       invitation_token:
                         type: string
                         description: Present only while the invitation is pending and unexpired.
+                      commands:
+                        type: object
+                        description: Ready-to-run install and re-enroll commands using `<INVITATION_TOKEN>` placeholder (never raw token). Present when `status` is `PENDING` and bootstrap origins are resolved.
+                        required:
+                          - install
+                          - re_enroll
+                        properties:
+                          install:
+                            type: object
+                            required:
+                              - linux
+                              - windows
+                            properties:
+                              linux:
+                                type: string
+                              windows:
+                                type: string
+                          re_enroll:
+                            type: object
+                            required:
+                              - linux
+                              - windows
+                              - interactive
+                            properties:
+                              linux:
+                                type: string
+                              windows:
+                                type: string
+                              interactive:
+                                type: string
                   meta:
                     $ref: '#/components/schemas/Meta'
         '400':
@@ -282,7 +318,21 @@ paths:
         '404':
           $ref: '#/components/responses/Problem'
         '409':
-          $ref: '#/components/responses/Problem'
+          description: Conflict (including `NODE_NOT_ELIGIBLE`, `FLEET_CONFLICT`, or `ACTIVE_INVITATION_EXISTS` with `existing_invitation_id` and `expires_at`).
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ProblemDetails'
+                  - type: object
+                    properties:
+                      existing_invitation_id:
+                        type: string
+                        description: Present when `code` is `ACTIVE_INVITATION_EXISTS`.
+                      expires_at:
+                        type: string
+                        format: date-time
+                        description: Present when `code` is `ACTIVE_INVITATION_EXISTS`.
         '502':
           $ref: '#/components/responses/Problem'
         '503':
@@ -789,7 +839,7 @@ paths:
         - Asset Associations
       operationId: requestFleetUnlink
       summary: Revoke an active Agent asset association
-      description: Revokes the active association locally in a MongoDB transaction, clears Asset.agent_id, and appends a FleetAgentRevoked outbox event delivered asynchronously to Fleet via NATS JetStream (`fleet.agent.revoked`).
+      description: Revokes the active association locally in a MongoDB transaction, clears Asset.agent_id, appends a FleetAgentRevoked outbox event delivered durably to Fleet via NATS JetStream (`fleet.agent.revoked`), and invokes best-effort synchronous gRPC `FleetService/RevokeAgent` (short timeout ~2.5s) after commit so Fleet reflects `REVOKED`/`OFFLINE` immediately when reachable while keeping NATS outbox as durable retry fallback.
       x-required-permissions:
         - fleet:ops:execute
       parameters:
