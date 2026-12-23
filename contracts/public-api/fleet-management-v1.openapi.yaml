@@ -841,7 +841,7 @@ paths:
       summary: Revoke an active Agent asset association
       description: Revokes the active association locally in a MongoDB transaction, clears Asset.agent_id, appends a FleetAgentRevoked outbox event delivered durably to Fleet via NATS JetStream (`fleet.agent.revoked`), and invokes best-effort synchronous gRPC `FleetService/RevokeAgent` (short timeout ~2.5s) after commit so Fleet reflects `REVOKED`/`OFFLINE` immediately when reachable while keeping NATS outbox as durable retry fallback.
       x-required-permissions:
-        - fleet:ops:execute
+        - fleet:rollout:execute
       parameters:
         - $ref: '#/components/parameters/AssociationIdPath'
       responses:
@@ -1004,10 +1004,10 @@ paths:
                 raw_yaml:
                   type: string
                   minLength: 1
-                  maxLength: 524288
+                  maxLength: 262144
                 description:
                   type: string
-                  maxLength: 1024
+                  maxLength: 256
       responses:
         '201':
           description: Config Revision created or deduplicated.
@@ -1035,6 +1035,8 @@ paths:
         '401':
           $ref: '#/components/responses/Problem'
         '403':
+          $ref: '#/components/responses/Problem'
+        '409':
           $ref: '#/components/responses/Problem'
         '501':
           $ref: '#/components/responses/Problem'
@@ -1116,7 +1118,7 @@ paths:
                 raw_yaml:
                   type: string
                   minLength: 1
-                  maxLength: 524288
+                  maxLength: 262144
       responses:
         '200':
           description: Configuration validation result.
@@ -1133,6 +1135,7 @@ paths:
                     required:
                       - valid
                       - required_components
+                      - referenced_env_vars
                       - diagnostics
                     properties:
                       valid:
@@ -1141,6 +1144,10 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/ComponentRef'
+                      referenced_env_vars:
+                        type: array
+                        items:
+                          type: string
                       diagnostics:
                         type: array
                         items:
@@ -1152,6 +1159,8 @@ paths:
         '401':
           $ref: '#/components/responses/Problem'
         '403':
+          $ref: '#/components/responses/Problem'
+        '409':
           $ref: '#/components/responses/Problem'
         '501':
           $ref: '#/components/responses/Problem'
@@ -1559,6 +1568,7 @@ paths:
                   oneOf:
                     - type: string
                       minLength: 2
+                      maxLength: 262144
                     - type: object
                       additionalProperties: true
                 dry_run:
@@ -1566,7 +1576,7 @@ paths:
                   default: false
                 description:
                   type: string
-                  maxLength: 1024
+                  maxLength: 256
                 two_way_sync:
                   type: boolean
       responses:
@@ -1868,7 +1878,7 @@ paths:
                   $ref: '#/components/schemas/CanonicalUuid'
                 target_agent_ids:
                   type: array
-                  maxItems: 1000
+                  maxItems: 10000
                   default: []
                   items:
                     $ref: '#/components/schemas/CanonicalUuid'
@@ -1894,7 +1904,7 @@ paths:
                 wave_size:
                   type: integer
                   minimum: 1
-                  maximum: 1000
+                  maximum: 10000
                 failure_threshold_percent:
                   type: integer
                   minimum: 0
@@ -2320,8 +2330,14 @@ paths:
                   maxLength: 128
                 selector:
                   type: object
+                  maxProperties: 16
+                  propertyNames:
+                    minLength: 1
+                    maxLength: 64
                   additionalProperties:
                     type: string
+                    minLength: 1
+                    maxLength: 256
                   default: {}
                 desired_revision_id:
                   $ref: '#/components/schemas/CanonicalUuid'
@@ -2544,8 +2560,14 @@ paths:
                   maxLength: 128
                 selector:
                   type: object
+                  maxProperties: 16
+                  propertyNames:
+                    minLength: 1
+                    maxLength: 64
                   additionalProperties:
                     type: string
+                    minLength: 1
+                    maxLength: 256
                 clear_selector:
                   type: boolean
                 desired_revision_id:
@@ -2672,11 +2694,11 @@ paths:
                 max_items:
                   type: integer
                   minimum: 1
-                  maximum: 100
+                  maximum: 20
                 timeout_ms:
                   type: integer
                   minimum: 100
-                  maximum: 30000
+                  maximum: 10000
                 continuous_stream:
                   type: boolean
                 persist_samples:
@@ -2756,12 +2778,13 @@ paths:
                   maxLength: 32
                 snapshot_items:
                   type: array
+                  minItems: 1
                   maxItems: 20
                   items: {}
                 draft_processor_yaml:
                   type: string
                   minLength: 1
-                  maxLength: 131072
+                  maxLength: 65536
                 multi_batch:
                   type: boolean
       responses:
@@ -2823,13 +2846,13 @@ paths:
           schema:
             type: integer
             minimum: 1
-            maximum: 1000
+            maximum: 200
         - name: timeout_ms
           in: query
           schema:
             type: integer
             minimum: 100
-            maximum: 30000
+            maximum: 10000
         - name: follow_stream
           in: query
           schema:
@@ -2941,7 +2964,7 @@ paths:
         - Operations & Diagnostics
       operationId: restartFleetCollector
       summary: Trigger verified native OpAMP Collector restart or Mode B ar-imms-otelcol binary upgrade
-      description: "Triggers a Collector restart (`COLLECTOR_RESTART`) or, when `upgrade_binary` is true with `target_version`, queues a Phase 1 Mode B single-agent `ar-imms-otelcol` binary upgrade (`BINARY_UPGRADE`) using a short-lived SigV4 pre-signed artifact URL. `host_reboot: true` remains deferred (`501`)."
+      description: "Triggers a Collector restart (`COLLECTOR_RESTART`) or, when `upgrade_binary` is true with `target_version`, queues a Phase 1 Mode B single-agent `ar-imms-otelcol` binary upgrade (`BINARY_UPGRADE`) using a short-lived SigV4 pre-signed artifact URL. Binary upgrade requests (`upgrade_binary: true` or non-empty `target_version`) additionally require `fleet:rollout:execute`. `host_reboot: true` remains deferred (`501`)."
       x-required-permissions:
         - fleet:ops:execute
       parameters:
@@ -3049,6 +3072,7 @@ paths:
         - Audit
       operationId: listFleetAuditEvents
       summary: List Fleet audit events across Config, Rollout, Ops & Policy
+      description: "Lists Fleet audit events. Passing `export` (`ndjson`/`cef`) or `verify_hash_chain=true` additionally requires `audit:read`."
       x-required-permissions:
         - fleet:read
       parameters:
