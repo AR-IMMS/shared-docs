@@ -1005,6 +1005,10 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 262144
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
                 description:
                   type: string
                   maxLength: 256
@@ -1574,6 +1578,10 @@ paths:
                 dry_run:
                   type: boolean
                   default: false
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
                 description:
                   type: string
                   maxLength: 256
@@ -3685,15 +3693,23 @@ components:
       type: object
       required:
         - revision_id
+        - name
         - sha256
         - required_components
         - source
         - status
+        - description
         - created_by
         - created_at
       properties:
         revision_id:
           type: string
+        name:
+          type:
+            - string
+            - 'null'
+          minLength: 1
+          maxLength: 128
         sha256:
           type: string
         raw_yaml:
@@ -3711,14 +3727,15 @@ components:
           enum:
             - RAW_YAML
             - COMPOSER
-            - UNSPECIFIED
         status:
           type: string
           enum:
             - VALIDATED
-            - UNSPECIFIED
         description:
-          type: string
+          type:
+            - string
+            - 'null'
+          maxLength: 256
         created_by:
           type: string
         created_at:
