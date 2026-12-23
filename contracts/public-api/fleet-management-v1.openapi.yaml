@@ -1965,6 +1965,7 @@ paths:
               - SCHEDULED
               - PAUSED
               - ROLLED_BACK
+              - CANCELLED
       responses:
         '200':
           description: Cursor-paginated Bulk Deployments.
@@ -2002,7 +2003,7 @@ paths:
       tags:
         - Rollout & Policies
       operationId: getFleetDeployment
-      summary: Read one Bulk Deployment and target statuses
+      summary: Read one Bulk Deployment summary and wave status
       x-required-permissions:
         - fleet:read
       parameters:
@@ -2013,7 +2014,7 @@ paths:
             $ref: '#/components/schemas/CanonicalUuid'
       responses:
         '200':
-          description: Bulk Deployment and target statuses.
+          description: Bulk Deployment summary and wave status.
           content:
             application/json:
               schema:
@@ -2033,6 +2034,177 @@ paths:
         '403':
           $ref: '#/components/responses/Problem'
         '404':
+          $ref: '#/components/responses/Problem'
+        '502':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+      security:
+        - HumanAccessToken: []
+  /api/v1/fleet/deployments/{deploymentId}/targets:
+    get:
+      tags:
+        - Rollout & Policies
+      operationId: listFleetDeploymentTargets
+      summary: List paginated target statuses for a Bulk Deployment
+      x-required-permissions:
+        - fleet:read
+      parameters:
+        - name: deploymentId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/CanonicalUuid'
+        - $ref: '#/components/parameters/ManagementCursorQuery'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: wave_index
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+        - name: state
+          in: query
+          schema:
+            type: string
+            enum:
+              - QUEUED
+              - DISPATCHED
+              - SKIPPED
+        - name: assignment_state
+          in: query
+          schema:
+            type: string
+            enum:
+              - PENDING
+              - CONVERGED
+              - ERROR
+      responses:
+        '200':
+          description: Cursor-paginated Bulk Deployment targets.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - meta
+                  - pagination
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeploymentTargetView'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+                  pagination:
+                    $ref: '#/components/schemas/CursorPagination'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '502':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+      security:
+        - HumanAccessToken: []
+  /api/v1/fleet/deployments/{deploymentId}/resume:
+    post:
+      tags:
+        - Rollout & Policies
+      operationId: resumeFleetDeployment
+      summary: Resume a PAUSED Bulk Deployment
+      x-required-permissions:
+        - fleet:rollout:execute
+      parameters:
+        - name: deploymentId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/CanonicalUuid'
+        - $ref: '#/components/parameters/UuidOrUlidIdempotencyKey'
+      responses:
+        '202':
+          description: Bulk Deployment resumed and queued for dispatch.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - meta
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DeploymentView'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          description: Deployment is not paused (DEPLOYMENT_NOT_PAUSED).
+          $ref: '#/components/responses/Problem'
+        '502':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+      security:
+        - HumanAccessToken: []
+  /api/v1/fleet/deployments/{deploymentId}/cancel:
+    post:
+      tags:
+        - Rollout & Policies
+      operationId: cancelFleetDeployment
+      summary: Cancel a SCHEDULED, PAUSED, or IN_PROGRESS Bulk Deployment
+      x-required-permissions:
+        - fleet:rollout:execute
+      parameters:
+        - name: deploymentId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/CanonicalUuid'
+        - $ref: '#/components/parameters/UuidOrUlidIdempotencyKey'
+      responses:
+        '202':
+          description: Bulk Deployment cancelled; queued targets marked SKIPPED (DEPLOYMENT_CANCELLED).
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - meta
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DeploymentView'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          description: Deployment is already in a terminal state (DEPLOYMENT_ALREADY_TERMINAL).
           $ref: '#/components/responses/Problem'
         '502':
           $ref: '#/components/responses/Problem'
@@ -3616,37 +3788,46 @@ components:
       type: object
       required:
         - agent_id
-        - managed_by
+        - hostname
         - state
+        - assignment_state
+        - skip_reason
+        - can_rollback
+        - last_error
+        - wave_index
         - updated_at
       properties:
         agent_id:
           type: string
-        managed_by:
+        hostname:
           type: string
-          enum:
-            - MANUAL
-            - POLICY
-            - UNSPECIFIED
+          nullable: true
         state:
           type: string
           enum:
             - QUEUED
             - DISPATCHED
             - SKIPPED
-            - UNSPECIFIED
         assignment_state:
           type: string
+          nullable: true
           enum:
             - PENDING
             - CONVERGED
             - ERROR
         skip_reason:
           type: string
-        previous_revision_id:
-          type: string
+          nullable: true
+          enum:
+            - OWNED_BY_MANUAL
+            - AGENT_NOT_FOUND_OR_REVOKED
+            - INCOMPATIBLE_RUNTIME
+            - DEPLOYMENT_CANCELLED
+        can_rollback:
+          type: boolean
         last_error:
           type: string
+          nullable: true
         wave_index:
           type: integer
           minimum: 0
@@ -3661,6 +3842,13 @@ components:
         - revision_hash
         - force_override
         - status
+        - strategy
+        - canary_percent
+        - scheduled_at
+        - current_wave
+        - total_waves
+        - auto_rollback
+        - paused_reason
         - summary
         - created_by
         - created_at
@@ -3682,10 +3870,12 @@ components:
             - rolling
         canary_percent:
           type: integer
+          nullable: true
           minimum: 0
           maximum: 50
         scheduled_at:
           type: string
+          nullable: true
           format: date-time
         current_wave:
           type: integer
@@ -3697,6 +3887,7 @@ components:
           type: boolean
         paused_reason:
           type: string
+          nullable: true
         status:
           type: string
           enum:
@@ -3706,13 +3897,10 @@ components:
             - SCHEDULED
             - PAUSED
             - ROLLED_BACK
+            - CANCELLED
             - UNSPECIFIED
         summary:
           $ref: '#/components/schemas/DeploymentSummaryView'
-        targets:
-          type: array
-          items:
-            $ref: '#/components/schemas/DeploymentTargetView'
         created_by:
           type: string
         created_at:
