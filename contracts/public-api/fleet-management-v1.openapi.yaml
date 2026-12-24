@@ -983,12 +983,404 @@ paths:
           $ref: '#/components/responses/Problem'
       security:
         - HumanAccessToken: []
-  /api/v1/fleet/revisions:
+  /api/v1/fleet/configurations:
+    get:
+      tags:
+        - Composer & Revisions
+      operationId: listFleetConfigurations
+      summary: List 2-tier Fleet Configurations
+      x-required-permissions:
+        - fleet:read
+      parameters:
+        - $ref: '#/components/parameters/ManagementCursorQuery'
+        - $ref: '#/components/parameters/ManagementLimitQuery'
+        - name: platform
+          in: query
+          schema:
+            $ref: '#/components/schemas/ConfigurationPlatform'
+        - name: source
+          in: query
+          schema:
+            type: string
+            enum:
+              - RAW_YAML
+              - COMPOSER
+        - name: search
+          in: query
+          description: Case-insensitive substring filter over configuration name and description.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        '200':
+          description: Cursor-paginated Fleet Configurations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - meta
+                  - pagination
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ConfigurationSummary'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+                  pagination:
+                    $ref: '#/components/schemas/CursorPagination'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '502':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+      security:
+        - HumanAccessToken: []
     post:
       tags:
         - Composer & Revisions
+      operationId: createFleetConfiguration
+      summary: Create a Configuration and its initial Revision (v1) atomically
+      x-required-permissions:
+        - fleet:config:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - name
+                - platform
+              oneOf:
+                - required:
+                    - raw_yaml
+                  not:
+                    required:
+                      - composer_json
+                - required:
+                    - composer_json
+                  not:
+                    required:
+                      - raw_yaml
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                description:
+                  type: string
+                  maxLength: 256
+                platform:
+                  $ref: '#/components/schemas/ConfigurationPlatform'
+                change_note:
+                  type: string
+                  maxLength: 256
+                raw_yaml:
+                  type: string
+                  minLength: 1
+                  maxLength: 262144
+                composer_json:
+                  oneOf:
+                    - type: string
+                      minLength: 2
+                      maxLength: 262144
+                    - type: object
+                      additionalProperties: true
+      responses:
+        '201':
+          description: Configuration and Revision v1 created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - meta
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ConfigurationDetail'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          description: Duplicate configuration name (case-insensitive, `CONFIGURATION_NAME_ALREADY_EXISTS`).
+          $ref: '#/components/responses/Problem'
+        '501':
+          $ref: '#/components/responses/Problem'
+        '502':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+      security:
+        - HumanAccessToken: []
+  /api/v1/fleet/configurations/{configId}:
+    get:
+      tags:
+        - Composer & Revisions
+      operationId: getFleetConfiguration
+      summary: Read a Configuration and its latest Revision
+      x-required-permissions:
+        - fleet:read
+      parameters:
+        - name: configId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/CanonicalUuid'
+      responses:
+        '200':
+          description: Configuration detail with embedded latest_revision.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - meta
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ConfigurationDetail'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '502':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+      security:
+        - HumanAccessToken: []
+    patch:
+      tags:
+        - Composer & Revisions
+      operationId: updateFleetConfiguration
+      summary: Rename or update description of a Configuration without creating a new Revision
+      x-required-permissions:
+        - fleet:config:write
+      parameters:
+        - name: configId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/CanonicalUuid'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                description:
+                  type:
+                    - string
+                    - 'null'
+                  maxLength: 256
+      responses:
+        '200':
+          description: Updated Configuration summary.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - meta
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ConfigurationSummary'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          description: Duplicate configuration name (case-insensitive, `CONFIGURATION_NAME_ALREADY_EXISTS`).
+          $ref: '#/components/responses/Problem'
+        '502':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+      security:
+        - HumanAccessToken: []
+  /api/v1/fleet/configurations/{configId}/revisions:
+    get:
+      tags:
+        - Composer & Revisions
+      operationId: listFleetConfigurationRevisions
+      summary: List version history of a Configuration (version DESC)
+      x-required-permissions:
+        - fleet:read
+      parameters:
+        - name: configId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/CanonicalUuid'
+        - $ref: '#/components/parameters/ManagementCursorQuery'
+        - $ref: '#/components/parameters/ManagementLimitQuery'
+      responses:
+        '200':
+          description: Cursor-paginated Configuration Revisions ordered by version descending.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - meta
+                  - pagination
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ConfigurationRevisionSummary'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+                  pagination:
+                    $ref: '#/components/schemas/CursorPagination'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '502':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+      security:
+        - HumanAccessToken: []
+    post:
+      tags:
+        - Composer & Revisions
+      operationId: createFleetConfigurationRevision
+      summary: Save a new immutable Revision version v(n+1) for a Configuration
+      description: |
+        Validates Raw YAML or compiles Composer JSON, cross-checks required components against
+        the Configuration's immutable `platform` using `catalog.v0.2.0.json` (returning `400`
+        `PLATFORM_COMPONENT_INCOMPATIBLE` on mismatch), and deduplicates only against the current
+        `latest_revision` SHA-256 (reverting v2 back to v1 content creates v3 with `deduplicated: false`).
+      x-required-permissions:
+        - fleet:config:write
+      parameters:
+        - name: configId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/CanonicalUuid'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              oneOf:
+                - required:
+                    - raw_yaml
+                  not:
+                    required:
+                      - composer_json
+                - required:
+                    - composer_json
+                  not:
+                    required:
+                      - raw_yaml
+              properties:
+                raw_yaml:
+                  type: string
+                  minLength: 1
+                  maxLength: 262144
+                composer_json:
+                  oneOf:
+                    - type: string
+                      minLength: 2
+                      maxLength: 262144
+                    - type: object
+                      additionalProperties: true
+                change_note:
+                  type: string
+                  maxLength: 256
+      responses:
+        '201':
+          description: Revision v(n+1) created or latest revision returned with deduplicated=true.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - meta
+                properties:
+                  data:
+                    allOf:
+                      - $ref: '#/components/schemas/ConfigurationRevisionDetail'
+                      - type: object
+                        required:
+                          - deduplicated
+                        properties:
+                          deduplicated:
+                            type: boolean
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '501':
+          $ref: '#/components/responses/Problem'
+        '502':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+      security:
+        - HumanAccessToken: []
+  /api/v1/fleet/revisions:
+    post:
+      deprecated: true
+      tags:
+        - Composer & Revisions
       operationId: createFleetRevision
-      summary: Create an immutable validated Config Revision
+      summary: Create an immutable validated Config Revision (legacy bridge)
+      description: Deprecated in favor of `POST /api/v1/fleet/configurations` and `POST /api/v1/fleet/configurations/{configId}/revisions`.
       x-required-permissions:
         - fleet:config:write
       requestBody:
@@ -1556,6 +1948,10 @@ paths:
         - Composer & Revisions
       operationId: composeFleetRevision
       summary: Compile Composer JSON (1-way) to Native OTel YAML / Revision
+      description: |
+        Dry-run mode (`dry_run: true`) remains active for Composer previews.
+        Persisting mode (`dry_run: false`) is deprecated in favor of `POST /api/v1/fleet/configurations`
+        and `POST /api/v1/fleet/configurations/{configId}/revisions`.
       x-required-permissions:
         - fleet:config:write
       requestBody:
@@ -1984,6 +2380,16 @@ paths:
               - PAUSED
               - ROLLED_BACK
               - CANCELLED
+        - name: config_id
+          in: query
+          description: Optional filter for deployments targeting any revision of a Configuration.
+          schema:
+            $ref: '#/components/schemas/CanonicalUuid'
+        - name: revision_id
+          in: query
+          description: Optional filter for deployments targeting a specific Revision.
+          schema:
+            $ref: '#/components/schemas/CanonicalUuid'
       responses:
         '200':
           description: Cursor-paginated Bulk Deployments.
@@ -3689,21 +4095,190 @@ components:
           type: string
         request_id:
           type: string
+    ConfigurationPlatform:
+      type: string
+      enum:
+        - linux
+        - windows
+    ConfigurationSummary:
+      type: object
+      required:
+        - config_id
+        - name
+        - description
+        - platform
+        - latest_version
+        - latest_revision_id
+        - latest_revision_sha256
+        - latest_source
+        - latest_required_components
+        - created_by
+        - created_at
+        - updated_at
+      properties:
+        config_id:
+          type: string
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        description:
+          type:
+            - string
+            - 'null'
+          maxLength: 256
+        platform:
+          $ref: '#/components/schemas/ConfigurationPlatform'
+        latest_version:
+          type: integer
+          minimum: 1
+        latest_revision_id:
+          type: string
+        latest_revision_sha256:
+          type: string
+        latest_source:
+          type: string
+          enum:
+            - RAW_YAML
+            - COMPOSER
+        latest_required_components:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComponentRef'
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ConfigurationRevisionSummary:
+      type: object
+      required:
+        - revision_id
+        - config_id
+        - version
+        - sha256
+        - required_components
+        - source
+        - status
+        - change_note
+        - created_by
+        - created_at
+      properties:
+        revision_id:
+          type: string
+        config_id:
+          type: string
+        version:
+          type: integer
+          minimum: 1
+        sha256:
+          type: string
+        required_components:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComponentRef'
+        source:
+          type: string
+          enum:
+            - RAW_YAML
+            - COMPOSER
+        status:
+          type: string
+          enum:
+            - VALIDATED
+        change_note:
+          type:
+            - string
+            - 'null'
+          maxLength: 256
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    ConfigurationRevisionDetail:
+      allOf:
+        - $ref: '#/components/schemas/ConfigurationRevisionSummary'
+        - type: object
+          required:
+            - raw_yaml
+            - referenced_env_vars
+          properties:
+            raw_yaml:
+              type: string
+            referenced_env_vars:
+              type: array
+              items:
+                type: string
+    ConfigurationDetail:
+      type: object
+      required:
+        - config_id
+        - name
+        - description
+        - platform
+        - latest_version
+        - created_by
+        - created_at
+        - updated_at
+        - latest_revision
+      properties:
+        config_id:
+          type: string
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        description:
+          type:
+            - string
+            - 'null'
+          maxLength: 256
+        platform:
+          $ref: '#/components/schemas/ConfigurationPlatform'
+        latest_version:
+          type: integer
+          minimum: 1
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        latest_revision:
+          $ref: '#/components/schemas/ConfigurationRevisionDetail'
     RevisionView:
       type: object
       required:
         - revision_id
+        - config_id
+        - version
         - name
         - sha256
         - required_components
         - source
         - status
         - description
+        - change_note
         - created_by
         - created_at
       properties:
         revision_id:
           type: string
+        config_id:
+          type:
+            - string
+            - 'null'
+        version:
+          type:
+            - integer
+            - 'null'
+          minimum: 1
         name:
           type:
             - string
@@ -3732,6 +4307,11 @@ components:
           enum:
             - VALIDATED
         description:
+          type:
+            - string
+            - 'null'
+          maxLength: 256
+        change_note:
           type:
             - string
             - 'null'
@@ -3879,7 +4459,9 @@ components:
       type: object
       required:
         - deployment_id
+        - config_id
         - revision_id
+        - revision_version
         - revision_hash
         - force_override
         - status
@@ -3897,8 +4479,17 @@ components:
       properties:
         deployment_id:
           type: string
+        config_id:
+          type:
+            - string
+            - 'null'
         revision_id:
           type: string
+        revision_version:
+          type:
+            - integer
+            - 'null'
+          minimum: 1
         revision_hash:
           type: string
         force_override:
