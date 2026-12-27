@@ -90,6 +90,41 @@ paths:
           in: query
           required: false
           schema: { type: string }
+        - name: suppression_state
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/AlertSuppressionState' }
+        - name: site_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: room_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: rack_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: from
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: search
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [alert_id_asc, last_seen_at_desc, starts_at_desc, severity_desc]
+            default: alert_id_asc
       responses:
         '200':
           description: Paginated list of normalized alerts.
@@ -135,10 +170,37 @@ paths:
           in: query
           required: false
           schema: { type: string }
+        - name: room_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: rack_id
+          in: query
+          required: false
+          schema: { type: string }
         - name: asset_ref
           in: query
           required: false
           schema: { type: string }
+        - name: from
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: search
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [incident_id_asc, opened_at_desc, opened_at_asc, updated_at_desc, severity_desc]
+            default: incident_id_asc
       responses:
         '200':
           description: Paginated Incident list.
@@ -153,6 +215,40 @@ paths:
                       data:
                         type: array
                         items: { $ref: '#/components/schemas/IncidentSummary' }
+
+  /api/v1/incidents/bulk-dismiss:
+    post:
+      operationId: bulkDismissIncidents
+      summary: Bulk dismiss Incident Candidates with partial-success reporting
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [incident:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkDismissIncidentsRequest'
+      responses:
+        '200':
+          description: Bulk dismiss result.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/BulkDismissIncidentsResult'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
   /api/v1/incidents/stream:
     get:
@@ -395,6 +491,33 @@ paths:
         '409':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
+  /api/v1/incidents/{incident_id}/drafts:
+    get:
+      operationId: listIncidentTicketDrafts
+      summary: List persisted Ticket Drafts for an Incident (newest first)
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [incident:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IncidentIdPath'
+      responses:
+        '200':
+          description: Persisted Ticket Drafts for Incident.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/IncidentTicketDraft' }
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
   /api/v1/incidents/{incident_id}/ticket-draft:
     post:
       operationId: prepareIncidentTicketDraft
@@ -550,6 +673,10 @@ components:
       type: string
       enum: [LINKED, UNRESOLVED]
 
+    AlertSuppressionState:
+      type: string
+      enum: [NONE, ASSET_MAINTENANCE, SCHEDULED_WINDOW]
+
     GrafanaWebhookPayload:
       type: object
       required: [status, alerts]
@@ -586,6 +713,11 @@ components:
         asset_ref: { type: [string, 'null'] }
         link_status: { $ref: '#/components/schemas/LinkStatus' }
         incident_id: { type: [string, 'null'] }
+        suppression_state: { $ref: '#/components/schemas/AlertSuppressionState' }
+        suppressed_by_window_id: { type: [string, 'null'] }
+        site_id: { type: [string, 'null'] }
+        room_id: { type: [string, 'null'] }
+        rack_id: { type: [string, 'null'] }
         severity: { $ref: '#/components/schemas/IncidentSeverity' }
         status: { type: string, enum: [firing, resolved] }
         starts_at: { type: string, format: date-time }
@@ -623,6 +755,7 @@ components:
         derived_severity: { $ref: '#/components/schemas/IncidentSeverity' }
         site_id: { type: [string, 'null'] }
         room_id: { type: [string, 'null'] }
+        rack_id: { type: [string, 'null'] }
         root_asset_ref: { type: [string, 'null'] }
         asset_refs:
           type: array
@@ -824,3 +957,38 @@ components:
           required: [data]
           properties:
             data: { $ref: '#/components/schemas/IncidentDetail' }
+
+    BulkDismissIncidentsRequest:
+      type: object
+      additionalProperties: false
+      required: [incident_ids, reason]
+      properties:
+        incident_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string, minLength: 1, maxLength: 128 }
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+
+    BulkDismissIncidentsResult:
+      type: object
+      additionalProperties: false
+      required: [dismissed_incident_ids, dismissed_count, skipped_count, skipped]
+      properties:
+        dismissed_incident_ids:
+          type: array
+          items: { type: string }
+        dismissed_count: { type: integer, minimum: 0 }
+        skipped_count: { type: integer, minimum: 0 }
+        skipped:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [incident_id, code, message]
+            properties:
+              incident_id: { type: string }
+              code:
+                type: string
+                enum: [NOT_FOUND, STATE_CONFLICT]
+              message: { type: string }
