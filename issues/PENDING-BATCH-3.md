@@ -87,7 +87,7 @@ Regulated enterprise environments require separation of duties for production ch
 ### Scope
 1. **4-Eyes Approval (CAB):** Production Policy and Bulk Deployment mutations enter `PENDING_APPROVAL` and require a distinct authorized reviewer before execution.
 2. **Multi-Tenancy (`Org / Tenant` Isolation):** Scope MongoDB queries, NATS subjects/headers, and RBAC tokens by tenant boundary across `core-backend` and `fleet-manager`.
-3. **Vault / KMS Secret Provider (`telemetry-agent`):** Allow `opampsupervisor` / `agentctl` to fetch dynamic collector secrets from HashiCorp Vault or cloud KMS in addition to local strict-ACL `collector.env`.
+3. **Vault / KMS Secret Provider (`telemetry-agent` & `core-backend`):** *(Phase 2 baseline complete: pluggable `SecretProvider` chain `env_file` + `file_dir` + lightweight stdlib `vault` KV v2 provider implemented in `telemetry-agent`, and `PlatformSecretsModule` `env`/`*_FILE`/`SECRET_FILES_DIR` implemented in `core-backend`. Remaining: cloud KMS adapters & production Vault AppRole/OIDC auth.)*
 
 ### Definition of Done (DoD)
 - Production rollout/policy changes cannot self-approve and require peer sign-off.
