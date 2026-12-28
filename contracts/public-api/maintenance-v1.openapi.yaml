@@ -280,6 +280,101 @@ paths:
         '409':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
+  /api/v1/maintenance-windows:
+    get:
+      operationId: listMaintenanceWindows
+      summary: List scheduled maintenance windows
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [maintenance:read]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [SCHEDULED, ACTIVE, COMPLETED, CANCELLED] }
+        - name: scope_type
+          in: query
+          required: false
+          schema: { type: string, enum: [SITE, ROOM, RACK, ASSET] }
+        - name: scope_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: active_at
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: List of scheduled maintenance windows.
+    post:
+      operationId: createMaintenanceWindow
+      summary: Create a time-bounded scheduled maintenance window for alert suppression
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [maintenance:manage]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, scope_type, scope_id, starts_at, ends_at]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 160 }
+                reason: { type: string, maxLength: 1000 }
+                scope_type: { type: string, enum: [SITE, ROOM, RACK, ASSET] }
+                scope_id: { type: string }
+                starts_at: { type: string, format: date-time }
+                ends_at: { type: string, format: date-time }
+      responses:
+        '201':
+          description: Scheduled maintenance window created.
+  /api/v1/maintenance-windows/{window_id}:
+    get:
+      operationId: getMaintenanceWindow
+      summary: Get a scheduled maintenance window
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [maintenance:read]
+      parameters:
+        - name: window_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Maintenance window details.
+    patch:
+      operationId: updateMaintenanceWindow
+      summary: Update a scheduled or active maintenance window
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [maintenance:manage]
+      parameters:
+        - name: window_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Maintenance window updated.
+  /api/v1/maintenance-windows/{window_id}/cancel:
+    post:
+      operationId: cancelMaintenanceWindow
+      summary: Cancel a scheduled or active maintenance window
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [maintenance:manage]
+      parameters:
+        - name: window_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Maintenance window cancelled.
+
 components:
   parameters:
     IdempotencyKeyHeader:
