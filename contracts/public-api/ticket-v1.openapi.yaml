@@ -1,0 +1,1815 @@
+openapi: 3.1.2
+info:
+  title: AR-IMMS Ticket Management API
+  version: 1.0.0
+  description: |
+    Public Core HTTP API contract for Flow 04 (Zammad-backed Ticket lifecycle,
+    reviewed Incident draft promotion, business links, internal articles,
+    protected evidence upload/download, ticket archiving, recipient
+    notifications, and IAM-to-Zammad identity mapping administration).
+
+    Verified directly against:
+    - `core-backend/src/modules/ticket/presentation/ticket.controller.ts`
+    - `core-backend/src/modules/ticket/presentation/ticket-workflow.controller.ts`
+    - `core-backend/src/modules/ticket/presentation/ticket-extras.controller.ts`
+    - `core-backend/src/modules/ticket/presentation/ticket-notifications.controller.ts`
+    - `core-backend/src/modules/ticket/presentation/ticket-identity-admin.controller.ts`
+    - `core-backend/src/modules/ticket/presentation/ticket-workflow.schemas.ts`
+
+    All endpoints require a valid `HumanAccessToken` bearer JWT and the
+    documented `@RequirePermissions` capability. Mutating workflow endpoints
+    require an `Idempotency-Key` header (`^[A-Za-z0-9_-]{16,128}$`) for
+    safe recovery of unresolved outcomes (`409`).
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+
+servers:
+  - url: https://api.ar-imms.local
+    description: AR-IMMS Core API
+
+tags:
+  - name: Tickets
+    description: Ticket read, creation, lifecycle transitions, articles, links, and archiving.
+  - name: Ticket Metadata
+    description: Active priority and lifecycle state catalogs and eligible assignee/owner lookup.
+  - name: Ticket Evidence
+    description: Actor- and Ticket-bound signed upload and read grants and protected evidence bytes.
+  - name: Ticket Notifications
+    description: Recipient-visible Ticket notification inbox and read acknowledgement.
+  - name: Ticket Identity Admin
+    description: IAM-to-Zammad Ticket identity mapping sync and backfill.
+
+paths:
+  /api/v1/tickets:
+    get:
+      operationId: listTickets
+      summary: List currently visible Tickets
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/TicketCursorQuery'
+        - $ref: '#/components/parameters/TicketPageSizeQuery'
+        - name: state
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/TicketLifecycleState'
+        - name: priority_id
+          in: query
+          required: false
+          schema:
+            type: string
+            pattern: '^[1-9][0-9]{0,15}$'
+        - name: business_owner_user_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: assignee_user_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: search
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 80
+            pattern: '^[\p{L}\p{N} ]+$'
+      responses:
+        '200':
+          description: Cursor-paginated list of visible Tickets.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketListResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+    post:
+      operationId: createTicket
+      summary: Create a manual Ticket
+      description: |
+        Manual creation and validated Asset links are supported. A non-null
+        `incident_id` requires the owning Incident contract and returns `503`
+        when the provider is unavailable.
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:create]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/RequiredIdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTicketRequest'
+      responses:
+        '201':
+          description: Ticket created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/from-reviewed-draft:
+    post:
+      operationId: createTicketFromReviewedDraft
+      summary: Confirm reviewed Incident draft (requires owning module)
+      description: |
+        Requires an approved Incident provider for reviewed draft freshness,
+        authorization, and duplicate confirmation. Returns `503` when the
+        provider is unavailable.
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:create]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/RequiredIdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewedDraftTicketRequest'
+      responses:
+        '201':
+          description: Ticket created from reviewed Incident draft.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/metadata/priorities:
+    get:
+      operationId: listTicketPriorities
+      summary: Read active priorities from the selected Zammad catalog
+      tags: [Ticket Metadata]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+      responses:
+        '200':
+          description: Active Zammad priority options.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketPrioritiesSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/metadata/states:
+    get:
+      operationId: getTicketStateCatalog
+      summary: Read current Ticket lifecycle state IDs
+      tags: [Ticket Metadata]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+      responses:
+        '200':
+          description: Mapping of canonical Ticket lifecycle states to Zammad state IDs.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketStateCatalogSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/eligible-users:
+    get:
+      operationId: listTicketEligibleUsers
+      summary: Search scoped eligible Ticket Owners and Assignees
+      tags: [Ticket Metadata]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            pattern: '^[a-f0-9]{24}$'
+        - name: page_size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 25
+            default: 10
+        - name: search
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 80
+      responses:
+        '200':
+          description: Cursor-paginated list of active eligible Operators and Technicians.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EligibleUsersListResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/archived:
+    get:
+      operationId: listArchivedTickets
+      summary: List archived Tickets for an authorized Operator
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/TicketCursorQuery'
+        - $ref: '#/components/parameters/TicketPageSizeQuery'
+      responses:
+        '200':
+          description: Cursor-paginated list of archived Tickets with archive metadata.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchivedTicketListResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/{ticket_id}:
+    get:
+      operationId: getTicketDetail
+      summary: Get authorized Ticket detail
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+      responses:
+        '200':
+          description: Authorized Ticket detail.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+    patch:
+      operationId: updateTicketInformation
+      summary: Update title or priority
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/RequiredIdempotencyKeyHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTicketInformationRequest'
+      responses:
+        '200':
+          description: Ticket information updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/{ticket_id}/responsibilities:
+    get:
+      operationId: getTicketResponsibilities
+      summary: Read authorized Ticket responsibility names
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+      responses:
+        '200':
+          description: Authorized Business Owner and Assignee display names.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketResponsibilitiesSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+    patch:
+      operationId: updateTicketResponsibilities
+      summary: Change Business Owner or Assignee independently
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/RequiredIdempotencyKeyHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTicketResponsibilitiesRequest'
+      responses:
+        '200':
+          description: Ticket responsibilities updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/{ticket_id}/status:
+    post:
+      operationId: transitionTicketStatus
+      summary: Perform a non-terminal progress transition
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:work]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/RequiredIdempotencyKeyHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransitionTicketStatusRequest'
+      responses:
+        '200':
+          description: Ticket transitioned to OPEN or PENDING.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/{ticket_id}/articles:
+    get:
+      operationId: listTicketArticles
+      summary: Page through authorized Ticket Articles
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+        - $ref: '#/components/parameters/TicketCursorQuery'
+        - $ref: '#/components/parameters/TicketPageSizeQuery'
+      responses:
+        '200':
+          description: Cursor-paginated list of Ticket Articles.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketArticleListResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+    post:
+      operationId: appendTicketArticle
+      summary: Append an internal plain text note
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:work]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/RequiredIdempotencyKeyHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppendTicketArticleRequest'
+      responses:
+        '201':
+          description: Internal note appended.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketArticleReceiptSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/{ticket_id}/close:
+    post:
+      operationId: closeTicket
+      summary: Close a Ticket as its current Business Owner
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:close]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/RequiredIdempotencyKeyHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloseTicketRequest'
+      responses:
+        '200':
+          description: Ticket closed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/{ticket_id}/reopen:
+    post:
+      operationId: reopenTicket
+      summary: Reopen the existing closed Ticket
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/RequiredIdempotencyKeyHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReopenTicketRequest'
+      responses:
+        '200':
+          description: Ticket reopened.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/{ticket_id}/links:
+    get:
+      operationId: getTicketLinks
+      summary: Read visible Ticket business links
+      description: |
+        Returns visible links, with Incident and Maintenance references
+        included only when the owning provider validates them for the current
+        actor.
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+      responses:
+        '200':
+          description: Visible Ticket business links.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketLinksSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+    patch:
+      operationId: updateTicketLinks
+      summary: Change validated Ticket business links
+      description: |
+        Asset updates and clearing the primary Incident link are supported. A
+        non-null Incident ID requires the owning Incident contract and returns
+        `503` when the provider is unavailable. Maintenance attachment is not
+        part of this endpoint.
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/RequiredIdempotencyKeyHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTicketLinksRequest'
+      responses:
+        '200':
+          description: Updated Ticket business links.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketLinksSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/{ticket_id}/archive:
+    post:
+      operationId: archiveTicket
+      summary: Archive a Ticket in Core and retain canonical data
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/RequiredIdempotencyKeyHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketArchiveReasonRequest'
+      responses:
+        '200':
+          description: Ticket archived in Core.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketArchiveSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/{ticket_id}/restore:
+    post:
+      operationId: restoreTicket
+      summary: Restore a Ticket to ordinary Core visibility
+      tags: [Tickets]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/RequiredIdempotencyKeyHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketArchiveReasonRequest'
+      responses:
+        '200':
+          description: Ticket restored to ordinary visibility.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketArchiveSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/{ticket_id}/evidence:
+    get:
+      operationId: listTicketEvidence
+      summary: List finalized Ticket Evidence
+      tags: [Ticket Evidence]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: page_size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 25
+            default: 20
+      responses:
+        '200':
+          description: Finalized Ticket Evidence page.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketEvidenceListSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/{ticket_id}/evidence/uploads:
+    post:
+      operationId: authorizeTicketEvidenceUpload
+      summary: Issue an actor- and Ticket-bound 10 minute upload grant
+      tags: [Ticket Evidence]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:work]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthorizeEvidenceUploadRequest'
+      responses:
+        '201':
+          description: Signed upload grant issued.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvidenceUploadGrantSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+    put:
+      operationId: writeTicketEvidenceUpload
+      summary: Write bounded bytes to a private staging object
+      tags: [Ticket Evidence]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:work]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+        - name: x-evidence-grant
+          in: header
+          required: true
+          description: Signed 10-minute upload grant returned by `authorizeTicketEvidenceUpload`.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 2048
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Staged upload bytes written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvidenceUploadWriteSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '413':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '415':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/{ticket_id}/evidence/finalize:
+    post:
+      operationId: finalizeTicketEvidenceUpload
+      summary: Verify uploaded bytes and atomically record Evidence and Audit
+      tags: [Ticket Evidence]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:work]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/RequiredIdempotencyKeyHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvidenceGrantRequest'
+      responses:
+        '201':
+          description: Evidence verified and persisted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketEvidenceSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/{ticket_id}/evidence/{evidence_id}/access:
+    post:
+      operationId: authorizeTicketEvidenceRead
+      summary: Issue a 60 second read grant for one Evidence record
+      tags: [Ticket Evidence]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+        - $ref: '#/components/parameters/EvidenceIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvidenceAccessRequest'
+      responses:
+        '200':
+          description: Signed 60-second read grant issued.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvidenceReadGrantSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/{ticket_id}/evidence/{evidence_id}/content:
+    post:
+      operationId: downloadTicketEvidenceContent
+      summary: Retrieve protected image or attachment bytes
+      description: |
+        Streams raw binary evidence bytes (`@RawResponse()`) validated against
+        the 60-second read grant and stored SHA-256 digest.
+      tags: [Ticket Evidence]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/TicketIdPath'
+        - $ref: '#/components/parameters/EvidenceIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvidenceGrantRequest'
+      responses:
+        '200':
+          description: Raw binary evidence payload.
+          headers:
+            Cache-Control:
+              description: Prevents intermediary and browser caching of protected evidence.
+              schema:
+                type: string
+                const: private, no-store
+            X-Content-Type-Options:
+              schema:
+                type: string
+                const: nosniff
+            Content-Security-Policy:
+              schema:
+                type: string
+                const: "sandbox; default-src 'none'"
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/ticket-notifications:
+    get:
+      operationId: listTicketNotifications
+      summary: List recent visible Ticket notifications for the current recipient
+      tags: [Ticket Notifications]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+      responses:
+        '200':
+          description: Up to 20 recent visible Ticket notifications and unread count.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketNotificationListSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/ticket-notifications/read:
+    post:
+      operationId: markTicketNotificationsRead
+      summary: Mark the supplied visible Ticket notifications as read
+      tags: [Ticket Notifications]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [ticket:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarkTicketNotificationsReadRequest'
+      responses:
+        '200':
+          description: Supplied visible notifications marked as read.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarkTicketNotificationsReadSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/identity-mappings/{user_id}/sync:
+    post:
+      operationId: syncTicketIdentityMapping
+      summary: Synchronize one IAM user Ticket identity and Zammad Agent access immediately
+      tags: [Ticket Identity Admin]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [user:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Ticket identity mapping synchronized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketIdentitySyncSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/tickets/identity-mappings/backfill:
+    post:
+      operationId: backfillTicketIdentityMappings
+      summary: Backfill Ticket identities and Zammad Agent access for all active eligible IAM users
+      tags: [Ticket Identity Admin]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [user:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+      responses:
+        '200':
+          description: Ticket identity backfill summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketIdentityBackfillSingleResponse'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+components:
+  securitySchemes:
+    HumanAccessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  headers:
+    NoStore:
+      description: Prevents intermediary and client caching of sensitive Ticket responses.
+      schema:
+        type: string
+        const: no-store
+
+  parameters:
+    TicketIdPath:
+      name: ticket_id
+      in: path
+      required: true
+      description: Positive safe integer Zammad ticket ID represented as a decimal string.
+      schema:
+        type: string
+        pattern: '^[1-9][0-9]{0,15}$'
+    EvidenceIdPath:
+      name: evidence_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RequiredIdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Required operation idempotency key for safe mutation replay and recovery.
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+        pattern: '^[A-Za-z0-9_-]{16,128}$'
+    TicketCursorQuery:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{1,32}$'
+    TicketPageSizeQuery:
+      name: page_size
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 25
+        default: 20
+
+  schemas:
+    TicketLifecycleState:
+      type: string
+      enum: [NEW, OPEN, PENDING, CLOSED]
+
+    TicketDetail:
+      type: object
+      additionalProperties: false
+      required: [ticket_id, number, title, state_id, priority_id, created_at, updated_at]
+      properties:
+        ticket_id: { type: integer, minimum: 1 }
+        number: { type: string, minLength: 1 }
+        title: { type: string, minLength: 1 }
+        state_id: { type: integer, minimum: 1 }
+        priority_id: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    CreateTicketRequest:
+      type: object
+      additionalProperties: false
+      required: [title, description, priority_id, business_owner_user_id, assignee_user_id]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, minLength: 1, maxLength: 4000 }
+        priority_id: { type: integer, minimum: 1 }
+        business_owner_user_id: { type: string, format: uuid }
+        assignee_user_id: { type: string, format: uuid }
+        incident_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9_.:-]+$'
+        asset_ids:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          items: { type: string, format: uuid }
+        reconcile_ticket_id: { type: integer, minimum: 1 }
+
+    ReviewedDraftTicketRequest:
+      type: object
+      additionalProperties: false
+      required: [draft_id, revision, priority_id, business_owner_user_id, assignee_user_id]
+      properties:
+        draft_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9_.:-]+$'
+        revision:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9_.:-]+$'
+        priority_id: { type: integer, minimum: 1 }
+        business_owner_user_id: { type: string, format: uuid }
+        assignee_user_id: { type: string, format: uuid }
+
+    TicketResponsibilityNames:
+      type: object
+      additionalProperties: false
+      required: [business_owner_name, assignee_name]
+      properties:
+        business_owner_name: { type: [string, 'null'] }
+        assignee_name: { type: [string, 'null'] }
+
+    UpdateTicketResponsibilitiesRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        business_owner_user_id: { type: string, format: uuid }
+        assignee_user_id: { type: string, format: uuid }
+
+    UpdateTicketInformationRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        priority_id: { type: integer, minimum: 1 }
+
+    TransitionTicketStatusRequest:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [OPEN, PENDING]
+        pending_until:
+          type: string
+          format: date-time
+
+    TicketArticle:
+      type: object
+      additionalProperties: false
+      required: [article_id, type, internal, body_text, created_at]
+      properties:
+        article_id: { type: integer, minimum: 1 }
+        type: { type: string }
+        internal: { type: boolean }
+        body_text: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+
+    AppendTicketArticleRequest:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 4000 }
+
+    TicketArticleReceipt:
+      type: object
+      additionalProperties: false
+      required: [ticket_id, article_id]
+      properties:
+        ticket_id: { type: integer, minimum: 1 }
+        article_id: { type: integer, minimum: 1 }
+
+    CloseTicketRequest:
+      type: object
+      additionalProperties: false
+      required: [outcome]
+      properties:
+        outcome: { type: string, minLength: 1, maxLength: 500 }
+
+    ReopenTicketRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
+
+    TicketLinks:
+      type: object
+      additionalProperties: false
+      required: [incident_id, asset_ids, maintenance_activity_ids]
+      properties:
+        incident_id: { type: [string, 'null'] }
+        asset_ids:
+          type: array
+          items: { type: string }
+        maintenance_activity_ids:
+          type: array
+          items: { type: string }
+
+    UpdateTicketLinksRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        incident_id:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9_.:-]+$'
+        asset_ids:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          items: { type: string, format: uuid }
+
+    TicketPriorityItem:
+      type: object
+      additionalProperties: false
+      required: [id, label, color]
+      properties:
+        id: { type: integer, minimum: 1 }
+        label: { type: string }
+        color:
+          type: string
+          enum: [green, cyan, amber, critical, neutral]
+
+    TicketStateCatalog:
+      type: object
+      additionalProperties: false
+      required: [NEW, OPEN, PENDING, CLOSED]
+      properties:
+        NEW: { type: integer, minimum: 1 }
+        OPEN: { type: integer, minimum: 1 }
+        PENDING: { type: integer, minimum: 1 }
+        CLOSED: { type: integer, minimum: 1 }
+
+    EligibleTicketUser:
+      type: object
+      additionalProperties: false
+      required: [id, username, display_name, role, status]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        display_name: { type: [string, 'null'] }
+        role:
+          type: string
+          enum: [OPERATOR, TECHNICIAN]
+        status:
+          type: string
+          const: ACTIVE
+
+    TicketArchiveRecord:
+      type: object
+      additionalProperties: false
+      required: [ticket_id, archived, version, archived_at, archive_reason]
+      properties:
+        ticket_id: { type: integer, minimum: 1 }
+        archived: { type: boolean }
+        version: { type: integer, minimum: 1 }
+        archived_at: { type: string, format: date-time }
+        archive_reason: { type: string }
+        restored_at: { type: string, format: date-time }
+        restore_reason: { type: string }
+
+    ArchivedTicketDetail:
+      allOf:
+        - $ref: '#/components/schemas/TicketDetail'
+        - type: object
+          required: [archive]
+          properties:
+            archive:
+              $ref: '#/components/schemas/TicketArchiveRecord'
+
+    TicketArchiveReasonRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
+
+    TicketEvidenceItem:
+      type: object
+      additionalProperties: false
+      required: [id, file_name, mime_type, file_size, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        file_name: { type: string }
+        mime_type: { type: string }
+        file_size: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+
+    TicketEvidenceListData:
+      type: object
+      additionalProperties: false
+      required: [upload_available, items, next_cursor]
+      properties:
+        upload_available: { type: boolean }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/TicketEvidenceItem' }
+        next_cursor: { type: [string, 'null'] }
+
+    AuthorizeEvidenceUploadRequest:
+      type: object
+      additionalProperties: false
+      required: [file_name, mime_type, file_size]
+      properties:
+        file_name: { type: string, minLength: 1, maxLength: 160 }
+        mime_type:
+          type: string
+          enum: [image/png, image/jpeg, image/webp, application/pdf]
+        file_size: { type: integer, minimum: 1, maximum: 8388608 }
+
+    EvidenceUploadGrant:
+      type: object
+      additionalProperties: false
+      required: [upload_id, grant, expires_at]
+      properties:
+        upload_id: { type: string, format: uuid }
+        grant: { type: string }
+        expires_at: { type: string, format: date-time }
+
+    EvidenceUploadWriteAck:
+      type: object
+      additionalProperties: false
+      required: [upload_id]
+      properties:
+        upload_id: { type: string, format: uuid }
+
+    EvidenceGrantRequest:
+      type: object
+      additionalProperties: false
+      required: [grant]
+      properties:
+        grant: { type: string, minLength: 1, maxLength: 2048 }
+
+    EvidenceAccessRequest:
+      type: object
+      additionalProperties: false
+      required: [disposition]
+      properties:
+        disposition:
+          type: string
+          enum: [inline, attachment]
+
+    EvidenceReadGrant:
+      type: object
+      additionalProperties: false
+      required: [grant, expires_at]
+      properties:
+        grant: { type: string }
+        expires_at: { type: string, format: date-time }
+
+    TicketNotificationKind:
+      type: string
+      enum:
+        - created
+        - responsibilities_changed
+        - information_changed
+        - progressed
+        - closed
+        - reopened
+        - article_added
+        - evidence_added
+
+    TicketNotificationItem:
+      type: object
+      additionalProperties: false
+      required: [id, kind, ticket_id, ticket_number, ticket_title, occurred_at, read]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/TicketNotificationKind' }
+        ticket_id: { type: integer, minimum: 1 }
+        ticket_number: { type: string }
+        ticket_title: { type: string }
+        occurred_at: { type: string, format: date-time }
+        read: { type: boolean }
+
+    TicketNotificationListData:
+      type: object
+      additionalProperties: false
+      required: [items, unread_count]
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/TicketNotificationItem' }
+        unread_count: { type: integer, minimum: 0, maximum: 20 }
+
+    MarkTicketNotificationsReadRequest:
+      type: object
+      additionalProperties: false
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          items: { type: string, format: uuid }
+
+    MarkTicketNotificationsReadData:
+      type: object
+      additionalProperties: false
+      required: [updated_count]
+      properties:
+        updated_count: { type: integer, minimum: 0 }
+
+    TicketIdentitySyncResult:
+      type: object
+      additionalProperties: false
+      required: [user_id, action, status, zammad_user_id]
+      properties:
+        user_id: { type: string, format: uuid }
+        action:
+          type: string
+          enum: [created, reactivated, unchanged, revoked, noop]
+        status:
+          type: string
+          enum: [ACTIVE, REVOKED, NONE]
+        zammad_user_id: { type: [integer, 'null'] }
+
+    TicketIdentityBackfillFailure:
+      type: object
+      additionalProperties: false
+      required: [user_id, code]
+      properties:
+        user_id: { type: string, format: uuid }
+        code: { type: string }
+
+    TicketIdentityBackfillResult:
+      type: object
+      additionalProperties: false
+      required: [total, created, reactivated, unchanged, failed, failures]
+      properties:
+        total: { type: integer, minimum: 0 }
+        created: { type: integer, minimum: 0 }
+        reactivated: { type: integer, minimum: 0 }
+        unchanged: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0 }
+        failures:
+          type: array
+          items: { $ref: '#/components/schemas/TicketIdentityBackfillFailure' }
+
+    TicketSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/TicketDetail' }
+
+    TicketListResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/ListResponse'
+        - type: object
+          required: [data, meta, pagination]
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/TicketDetail' }
+            pagination: { $ref: './core-api-baseline.openapi.yaml#/components/schemas/CursorPagination' }
+
+    TicketPrioritiesSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/TicketPriorityItem' }
+
+    TicketStateCatalogSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/TicketStateCatalog' }
+
+    EligibleUsersListResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/ListResponse'
+        - type: object
+          required: [data, meta, pagination]
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/EligibleTicketUser' }
+            pagination: { $ref: './core-api-baseline.openapi.yaml#/components/schemas/CursorPagination' }
+
+    ArchivedTicketListResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/ListResponse'
+        - type: object
+          required: [data, meta, pagination]
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/ArchivedTicketDetail' }
+            pagination: { $ref: './core-api-baseline.openapi.yaml#/components/schemas/CursorPagination' }
+
+    TicketResponsibilitiesSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/TicketResponsibilityNames' }
+
+    TicketArticleListResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/ListResponse'
+        - type: object
+          required: [data, meta, pagination]
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/TicketArticle' }
+            pagination: { $ref: './core-api-baseline.openapi.yaml#/components/schemas/CursorPagination' }
+
+    TicketArticleReceiptSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/TicketArticleReceipt' }
+
+    TicketLinksSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/TicketLinks' }
+
+    TicketArchiveSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/TicketArchiveRecord' }
+
+    TicketEvidenceListSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/TicketEvidenceListData' }
+
+    EvidenceUploadGrantSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/EvidenceUploadGrant' }
+
+    EvidenceUploadWriteSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/EvidenceUploadWriteAck' }
+
+    TicketEvidenceSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/TicketEvidenceItem' }
+
+    EvidenceReadGrantSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/EvidenceReadGrant' }
+
+    TicketNotificationListSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/TicketNotificationListData' }
+
+    MarkTicketNotificationsReadSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/MarkTicketNotificationsReadData' }
+
+    TicketIdentitySyncSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/TicketIdentitySyncResult' }
+
+    TicketIdentityBackfillSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/TicketIdentityBackfillResult' }

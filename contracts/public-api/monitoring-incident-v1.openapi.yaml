@@ -152,12 +152,19 @@ paths:
       summary: List live Grafana Unified Alerting rules (simplified view)
       security:
         - HumanAccessToken: []
-        - ServiceAccessToken: []
       x-required-permissions: [monitoring:read]
       parameters:
         - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
         - $ref: './core-api-baseline.openapi.yaml#/components/parameters/Cursor'
-        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/PageSize'
+        - name: page_size
+          in: query
+          required: false
+          description: Maximum number of alert rules returned per page.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
         - name: state
           in: query
           required: false
@@ -184,6 +191,8 @@ paths:
                       data:
                         type: array
                         items: { $ref: '#/components/schemas/AlertRuleSummaryV1' }
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
         '401':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
         '403':
@@ -197,7 +206,6 @@ paths:
       summary: Get a single Grafana alert rule detail
       security:
         - HumanAccessToken: []
-        - ServiceAccessToken: []
       x-required-permissions: [monitoring:read]
       parameters:
         - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
@@ -212,6 +220,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AlertRuleSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
         '401':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
         '403':
@@ -225,7 +235,6 @@ paths:
       summary: Update simple parameters of an existing Grafana alert rule
       security:
         - HumanAccessToken: []
-        - ServiceAccessToken: []
       x-required-permissions: [monitoring:manage]
       parameters:
         - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
@@ -265,7 +274,6 @@ paths:
       summary: Pause an active Grafana alert rule
       security:
         - HumanAccessToken: []
-        - ServiceAccessToken: []
       x-required-permissions: [monitoring:manage]
       parameters:
         - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
@@ -280,6 +288,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AlertRuleSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
         '401':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
         '403':
@@ -295,7 +305,6 @@ paths:
       summary: Resume a paused Grafana alert rule
       security:
         - HumanAccessToken: []
-        - ServiceAccessToken: []
       x-required-permissions: [monitoring:manage]
       parameters:
         - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
@@ -310,6 +319,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AlertRuleSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
         '401':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
         '403':
@@ -1247,7 +1258,7 @@ components:
         summary: { type: [string, 'null'], maxLength: 1000 }
         for_duration:
           type: string
-          pattern: '^[0-9]+(s|m|h|d)$'
+          pattern: '^([0-9]+(ms|s|m|h|d|w))+$'
         severity: { $ref: '#/components/schemas/AlertRuleSeverity' }
         state: { $ref: '#/components/schemas/AlertRuleState' }
         threshold: { $ref: '#/components/schemas/AlertRuleThresholdV1' }
