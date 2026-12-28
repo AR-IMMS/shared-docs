@@ -22,7 +22,7 @@ paths:
         - `fleet.agents` -> `fleet:read` (`agent.uninstalled`, `agent.discovery_updated`)
         - `fleet.deployments` -> `fleet:read`
         - `fleet.operations` -> `fleet:read`
-        - `maintenance` -> `maintenance:read`
+        - `maintenance` -> `maintenance:read` (`maintenance.activity.created`, `maintenance.activity.started`, `maintenance.activity.step_recorded`, `maintenance.activity.qr_verified`, `maintenance.activity.evidence_added`, `maintenance.activity.completed`, `maintenance.activity.aborted`, `maintenance.activity.cancelled`, window events)
         - `notifications` -> `monitoring:read`
       tags: [Realtime Events]
       security:
