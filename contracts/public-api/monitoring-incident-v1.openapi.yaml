@@ -146,6 +146,179 @@ paths:
         '403':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
+  /api/v1/monitoring/alert-rules:
+    get:
+      operationId: listAlertRules
+      summary: List live Grafana Unified Alerting rules (simplified view)
+      security:
+        - HumanAccessToken: []
+        - ServiceAccessToken: []
+      x-required-permissions: [monitoring:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/Cursor'
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/PageSize'
+        - name: state
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/AlertRuleState' }
+        - name: severity
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/AlertRuleSeverity' }
+        - name: search
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: Paginated list of simplified Grafana alert rules.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: './core-api-baseline.openapi.yaml#/components/schemas/ListResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/AlertRuleSummaryV1' }
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '502':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/monitoring/alert-rules/{rule_uid}:
+    get:
+      operationId: getAlertRule
+      summary: Get a single Grafana alert rule detail
+      security:
+        - HumanAccessToken: []
+        - ServiceAccessToken: []
+      x-required-permissions: [monitoring:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - name: rule_uid
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        '200':
+          description: Simplified Grafana alert rule detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertRuleSingleResponse'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '502':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+    patch:
+      operationId: updateAlertRule
+      summary: Update simple parameters of an existing Grafana alert rule
+      security:
+        - HumanAccessToken: []
+        - ServiceAccessToken: []
+      x-required-permissions: [monitoring:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - name: rule_uid
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAlertRuleRequestV1'
+      responses:
+        '200':
+          description: Updated Grafana alert rule detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertRuleSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '422':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '502':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/monitoring/alert-rules/{rule_uid}/pause:
+    post:
+      operationId: pauseAlertRule
+      summary: Pause an active Grafana alert rule
+      security:
+        - HumanAccessToken: []
+        - ServiceAccessToken: []
+      x-required-permissions: [monitoring:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - name: rule_uid
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        '200':
+          description: Paused Grafana alert rule detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertRuleSingleResponse'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '502':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/monitoring/alert-rules/{rule_uid}/resume:
+    post:
+      operationId: resumeAlertRule
+      summary: Resume a paused Grafana alert rule
+      security:
+        - HumanAccessToken: []
+        - ServiceAccessToken: []
+      x-required-permissions: [monitoring:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - name: rule_uid
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        '200':
+          description: Resumed Grafana alert rule detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertRuleSingleResponse'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '502':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
   /api/v1/incidents:
     get:
       operationId: listIncidents
@@ -992,3 +1165,97 @@ components:
                 type: string
                 enum: [NOT_FOUND, STATE_CONFLICT]
               message: { type: string }
+
+    AlertRuleState:
+      type: string
+      enum: [ACTIVE, PAUSED]
+
+    AlertRuleEditability:
+      type: string
+      enum: [FULL_SIMPLE, METADATA_ONLY]
+
+    AlertRuleSeverity:
+      type: string
+      enum: [critical, high, medium, low, info]
+
+    AlertRuleThresholdOperator:
+      type: string
+      enum: [gt, lt, gte, lte]
+
+    AlertRuleThresholdV1:
+      type: object
+      additionalProperties: false
+      required: [operator, value]
+      properties:
+        operator: { $ref: '#/components/schemas/AlertRuleThresholdOperator' }
+        value: { type: number }
+
+    AlertRuleSummaryV1:
+      type: object
+      additionalProperties: false
+      required:
+        - rule_uid
+        - title
+        - folder_uid
+        - rule_group
+        - state
+        - severity
+        - signal_class
+        - for_duration
+        - summary
+        - editability
+        - threshold
+        - grafana_url
+        - updated_at_utc
+      properties:
+        rule_uid: { type: string }
+        title: { type: string }
+        folder_uid: { type: string }
+        rule_group: { type: string }
+        state: { $ref: '#/components/schemas/AlertRuleState' }
+        severity:
+          oneOf:
+            - $ref: '#/components/schemas/AlertRuleSeverity'
+            - type: 'null'
+        signal_class: { type: [string, 'null'] }
+        for_duration: { type: string }
+        summary: { type: [string, 'null'] }
+        editability: { $ref: '#/components/schemas/AlertRuleEditability' }
+        threshold:
+          oneOf:
+            - $ref: '#/components/schemas/AlertRuleThresholdV1'
+            - type: 'null'
+        grafana_url: { type: string, format: uri }
+        updated_at_utc: { type: [string, 'null'], format: date-time }
+
+    AlertRuleDetailV1:
+      allOf:
+        - $ref: '#/components/schemas/AlertRuleSummaryV1'
+        - type: object
+          required: [no_data_state, exec_err_state, query_summary]
+          properties:
+            no_data_state: { type: string }
+            exec_err_state: { type: string }
+            query_summary: { type: [string, 'null'] }
+
+    UpdateAlertRuleRequestV1:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title: { type: string, minLength: 1, maxLength: 190 }
+        summary: { type: [string, 'null'], maxLength: 1000 }
+        for_duration:
+          type: string
+          pattern: '^[0-9]+(s|m|h|d)$'
+        severity: { $ref: '#/components/schemas/AlertRuleSeverity' }
+        state: { $ref: '#/components/schemas/AlertRuleState' }
+        threshold: { $ref: '#/components/schemas/AlertRuleThresholdV1' }
+
+    AlertRuleSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data]
+          properties:
+            data: { $ref: '#/components/schemas/AlertRuleDetailV1' }
