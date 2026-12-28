@@ -638,6 +638,37 @@ paths:
                         items:
                           type: string
                         description: Sorted environment variable names reported by the agent via OpAMP non-identifying attributes (`arimms.env_keys`). Values are never transmitted.
+                      docker_access:
+                        type: string
+                        enum: [accessible, permission_denied, unavailable]
+                      discovery_scanned_at:
+                        type: string
+                        format: date-time
+                      detected_stacks:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            stack: { type: string, enum: [postgresql, mongodb, redis, docker, host, unknown] }
+                            supported: { type: boolean }
+                            source: { type: string, enum: [docker_container, host_process, tcp_port, host_baseline] }
+                            confidence: { type: string, enum: [high, medium] }
+                            name: { type: string }
+                            image: { type: string }
+                            container_name: { type: string }
+                            endpoint_hint: { type: string }
+                            ports:
+                              type: array
+                              items: { type: integer }
+                      recommended_templates:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            template_id: { type: string }
+                            name: { type: string }
+                            stack: { type: string }
+                            signal: { type: string }
                   meta:
                     $ref: '#/components/schemas/Meta'
         '400':
