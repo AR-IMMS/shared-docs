@@ -169,3 +169,14 @@ All inter-component payloads share an `Envelope` (`schema: "<name>/v<major>"`, `
 3. **P2 — Knowledge Flywheel & MLOps:** Draft/approve/promote `IncidentCase` to Qdrant + Golden Dataset, Planner auto-chaining to L4, MLflow tracking, alias-based `ReleaseManifest` promote/rollback.
 4. **P3 — Shadow & Intelligence:** Shadow mode comparison, 2-round dynamic planning, `PairwiseAdjudicatorPort` LLM fallback (`0.4 <= s < 0.7`), Drain3 + change-event anomaly scoring.
 5. **P4 — Scale & Drift:** Site-level canary, weekly drift detection & automated re-eval, optional proactive `live-scorer`.
+
+---
+
+## 8. 2026-12-28 Standardization Addendum
+
+1. **Positioning:** AI SRE operates strictly as a **Read-Only On-Demand Investigation Copilot** triggered on Incident confirmation (or manual `Investigate`). Autonomous remediation remains out of scope.
+2. **Change-Event Correlation:** Implement `EventsQueryClient` to supply recent Fleet Rollout deployments and Maintenance Activity history into `arimms_dp` Block 4 correlation.
+3. **Pluggable LLM Provider Interface:** Abstract `llm.py` behind a provider interface supporting both **Gemini** and **OpenAI-compatible / on-prem local endpoints** (e.g., vLLM / Ollama) so regulated or air-gapped deployments do not depend on a single cloud API.
+4. **Production Promotion Gates:** `sre-agent` and `qdrant` are promoted into `compose.production.yaml` only after:
+   - Offline eval gate passes on expanded healthy + real fault sets (`rca_top1 >= 0.60`, `normal_false_alarm_rate <= 0.25`).
+   - Full live Docker E2E verification succeeds against populated Prometheus/Loki/Tempo telemetry (no empty `abstain` smoke).
