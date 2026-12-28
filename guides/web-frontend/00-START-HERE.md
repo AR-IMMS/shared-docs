@@ -16,8 +16,14 @@ All client-facing REST contracts live in [`contracts/public-api/`](../../contrac
 | [`asset-topology-v1.openapi.yaml`](../../contracts/public-api/asset-topology-v1.openapi.yaml) | Data centers, sites, rooms, racks, assets, QR, labels | [`02-asset-topology.md`](02-asset-topology.md) |
 | [`asset-graph-v1.openapi.yaml`](../../contracts/public-api/asset-graph-v1.openapi.yaml) | Dependency graph and blast radius | [`02-asset-topology.md`](02-asset-topology.md) |
 | [`fleet-management-v1.openapi.yaml`](../../contracts/public-api/fleet-management-v1.openapi.yaml) | Bootstrap, invitations, agents, config, deployments, policies, ops | [`03-fleet-and-config.md`](03-fleet-and-config.md) |
-| [`monitoring-incident-v1.openapi.yaml`](../../contracts/public-api/monitoring-incident-v1.openapi.yaml) | Alerts, incidents, SSE stream | [`04-monitoring-incident.md`](04-monitoring-incident.md) |
+| [`monitoring-incident-v1.openapi.yaml`](../../contracts/public-api/monitoring-incident-v1.openapi.yaml) | Alerts, alert rules, incidents, SSE stream | [`04-monitoring-incident.md`](04-monitoring-incident.md) |
+| [`maintenance-v1.openapi.yaml`](../../contracts/public-api/maintenance-v1.openapi.yaml) | Maintenance activities, checklists, execution lifecycle | [`04-monitoring-incident.md`](04-monitoring-incident.md) |
+| [`scheduling-v1.openapi.yaml`](../../contracts/public-api/scheduling-v1.openapi.yaml) | Scheduling policy, change freezes, maintenance windows, PM schedules, AI proposals | [`05-scheduling-and-proposal.md`](05-scheduling-and-proposal.md) |
+| [`ticket-v1.openapi.yaml`](../../contracts/public-api/ticket-v1.openapi.yaml) | Tickets (Zammad), articles, evidence, notifications, identity sync | [`../../business/04-ticket-management.md`](../../business/04-ticket-management.md) |
+| [`audit-v1.openapi.yaml`](../../contracts/public-api/audit-v1.openapi.yaml) | Core & Fleet audit logs, hash-chain verification, NDJSON/CEF export | [`../../business/00-module-map-and-roles.md`](../../business/00-module-map-and-roles.md) |
 
+> **Operator Handbook (DC Ops):** Operational runbooks and role-based step-by-step workflows live in [`../operator-handbook/00-quick-start-dc-ops.md`](../operator-handbook/00-quick-start-dc-ops.md).
+>
 > **Do not** generate client code from or call anything in `contracts/internal/` — those are backend-to-backend (gRPC, NATS, OpAMP, OTLP ingress) contracts.
 
 ### Recommended TypeScript Codegen Workflow
