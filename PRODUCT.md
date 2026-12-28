@@ -203,6 +203,8 @@ Use the following **existing paths** as entry points; do not treat future docume
 | Public API — Monitoring/Incidents | [`contracts/public-api/monitoring-incident-v1.openapi.yaml`](contracts/public-api/monitoring-incident-v1.openapi.yaml)|
 | Public API — Ticket Management    | [`contracts/public-api/ticket-v1.openapi.yaml`](contracts/public-api/ticket-v1.openapi.yaml)                    |
 | Public API — Maintenance          | [`contracts/public-api/maintenance-v1.openapi.yaml`](contracts/public-api/maintenance-v1.openapi.yaml)          |
+| Public API — Realtime Events SSE  | [`contracts/public-api/realtime-events-v1.openapi.yaml`](contracts/public-api/realtime-events-v1.openapi.yaml)  |
+| Public API — Notifications        | [`contracts/public-api/notifications-v1.openapi.yaml`](contracts/public-api/notifications-v1.openapi.yaml)      |
 | Public API — Audit Log            | [`contracts/public-api/audit-v1.openapi.yaml`](contracts/public-api/audit-v1.openapi.yaml)                      |
 | Fleet enrollment and integration  | [`contracts/internal/fleet-events-and-grpc/README.md`](contracts/internal/fleet-events-and-grpc/README.md)      |
 | Unity / Field Companion guide     | [`guides/unity-ar/00-unity-integration-guide.md`](guides/unity-ar/00-unity-integration-guide.md)                |

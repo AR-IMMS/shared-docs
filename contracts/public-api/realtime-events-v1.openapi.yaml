@@ -1,0 +1,61 @@
+openapi: 3.1.2
+info:
+  title: AR-IMMS Unified Realtime Events SSE API
+  version: 1.0.0
+  description: |
+    Multi-replica Server-Sent Events (SSE) stream backed by NATS JetStream
+    stream `PLATFORM_REALTIME` (`realtime.>`). Falls back to a bounded
+    in-memory ring buffer when `NATS_URL` is unset.
+
+    Existing `/api/v1/incidents/stream` remains available as a
+    backward-compatible alias scoped to `incidents`.
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+
+paths:
+  /api/v1/events/stream:
+    get:
+      operationId: streamRealtimeEvents
+      summary: Subscribe to topic-filtered realtime SSE events
+      description: |
+        Each requested topic requires its corresponding IAM permission:
+        - `incidents` -> `incident:read`
+        - `fleet.deployments` -> `fleet:read`
+        - `fleet.operations` -> `fleet:read`
+        - `maintenance` -> `maintenance:read`
+        - `notifications` -> `monitoring:read`
+      tags: [Realtime Events]
+      security:
+        - HumanAccessToken: []
+      parameters:
+        - name: topics
+          in: query
+          required: false
+          description: Comma-separated list of topics. Defaults to `incidents`.
+          schema:
+            type: string
+            example: incidents,fleet.deployments,maintenance,notifications
+        - name: last_event_id
+          in: query
+          required: false
+          description: Fallback replay cursor when `Last-Event-ID` header is omitted.
+          schema:
+            type: string
+        - name: Last-Event-ID
+          in: header
+          required: false
+          description: Monotonic JetStream sequence ID to replay events strictly after.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Server-Sent Events stream with 25s heartbeat frames.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '400':
+          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
+        '401':
+          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
+        '403':
+          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
