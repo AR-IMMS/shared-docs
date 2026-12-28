@@ -1,6 +1,6 @@
 # Business Flow 1 — Infrastructure Asset Management
 
-**Status:** Revised business baseline — pending cross-domain confirmation for BR-14 and implementation verification  
+**Status:** Revised business baseline (2026-12-28: `NODE` scope confirmed; fast-changing workloads stay runtime-observed outside CMDB; BR-14 aligned with Flow 05 opt-in `requires_asset_lock`)  
 **Domain:** Asset & Topology  
 **Primary actor:** IT Admin
 

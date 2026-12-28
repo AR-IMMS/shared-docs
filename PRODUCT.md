@@ -186,17 +186,29 @@ Detailed acceptance criteria, test fixtures, evaluation metrics (including detec
 
 Use the following **existing paths** as entry points; do not treat future documents as already present:
 
-| Area                              | Reference                                                                                            |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Product terminology               | [`GLOSSARY.md`](GLOSSARY.md)                                                                         |
-| Flow 01 — Asset Management        | [`business/01-infrastructure-asset-management.md`](business/01-infrastructure-asset-management.md)   |
-| Flow 02 — Agent Registration      | [`business/02-agent-registration-management.md`](business/02-agent-registration-management.md)         |
-| Fleet Management architecture       | [`architecture/fleet-management/overview.md`](architecture/fleet-management/overview.md)               |
-| Fleet Identity & Inventory API    | [`contracts/public-api/fleet-management-v1.openapi.yaml`](contracts/public-api/fleet-management-v1.openapi.yaml) |
-| Fleet enrollment and integration | [`contracts/internal/fleet-events-and-grpc/README.md`](contracts/internal/fleet-events-and-grpc/README.md) |
-| Engineering policy                | [`engineering/AI_CODING_POLICY.md`](engineering/AI_CODING_POLICY.md)                                 |
+| Area                              | Reference                                                                                                       |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Product terminology               | [`GLOSSARY.md`](GLOSSARY.md)                                                                                    |
+| Flow 01 — Asset Management        | [`business/01-infrastructure-asset-management.md`](business/01-infrastructure-asset-management.md)              |
+| Flow 02 — Agent Registration      | [`business/02-agent-registration-management.md`](business/02-agent-registration-management.md)                  |
+| Flow 03 — Monitoring & Incidents  | [`business/03-monitoring-anomaly-detection.md`](business/03-monitoring-anomaly-detection.md)                    |
+| Flow 04 — Ticket Management       | [`business/04-ticket-management.md`](business/04-ticket-management.md)                                          |
+| Flow 05 — Maintenance, AI & AR    | [`business/05-incident-maintenance-ai-ar.md`](business/05-incident-maintenance-ai-ar.md)                        |
+| Fleet Management architecture     | [`architecture/fleet-management/overview.md`](architecture/fleet-management/overview.md)                        |
+| Data Platform & AI Runtime ADR    | [`architecture/adr-0002-data-platform-and-ai-runtime.md`](architecture/adr-0002-data-platform-and-ai-runtime.md)|
+| Public API — IAM                  | [`contracts/public-api/iam-v1.openapi.yaml`](contracts/public-api/iam-v1.openapi.yaml)                          |
+| Public API — Asset Topology       | [`contracts/public-api/asset-topology-v1.openapi.yaml`](contracts/public-api/asset-topology-v1.openapi.yaml)    |
+| Public API — Asset Graph          | [`contracts/public-api/asset-graph-v1.openapi.yaml`](contracts/public-api/asset-graph-v1.openapi.yaml)          |
+| Public API — Fleet Management     | [`contracts/public-api/fleet-management-v1.openapi.yaml`](contracts/public-api/fleet-management-v1.openapi.yaml)|
+| Public API — Monitoring/Incidents | [`contracts/public-api/monitoring-incident-v1.openapi.yaml`](contracts/public-api/monitoring-incident-v1.openapi.yaml)|
+| Public API — Ticket Management    | [`contracts/public-api/ticket-v1.openapi.yaml`](contracts/public-api/ticket-v1.openapi.yaml)                    |
+| Public API — Maintenance          | [`contracts/public-api/maintenance-v1.openapi.yaml`](contracts/public-api/maintenance-v1.openapi.yaml)          |
+| Public API — Audit Log            | [`contracts/public-api/audit-v1.openapi.yaml`](contracts/public-api/audit-v1.openapi.yaml)                      |
+| Fleet enrollment and integration  | [`contracts/internal/fleet-events-and-grpc/README.md`](contracts/internal/fleet-events-and-grpc/README.md)      |
+| Unity / Field Companion guide     | [`guides/unity-ar/00-unity-integration-guide.md`](guides/unity-ar/00-unity-integration-guide.md)                |
+| Engineering policy                | [`engineering/AI_CODING_POLICY.md`](engineering/AI_CODING_POLICY.md)                                            |
 
-**Documentation gaps:** dedicated business-flow documents for Monitoring & Anomaly Detection (03), Ticket Management (04), and Incident-driven Maintenance with AI/AR Support (05) are planned but not present in the supplied shared-docs tree. Future system-level architecture and configuration/reporting contracts likewise require review before being linked here.
+_All five core business-flow documents and corresponding public API OpenAPI contracts are now maintained in this tree. Future contracts for Unified SSE, Notification Channels, and Scheduled Maintenance Windows will be added alongside Phase 1._
 
 ## 12. Open Product Decisions and Assumptions
 
@@ -207,7 +219,7 @@ These items should be resolved in the appropriate flow, ADR, or integration cont
 | **Controlled service restart**     | Candidate human-confirmed demo; finalize authority, target, safety constraints, execution path, rollback/recovery behavior, and whether it is a required acceptance scenario. |
 | **AR/MR navigation**               | QR verification and in-place context are baseline; decide how much room/rack navigation is feasible and necessary to demonstrate differentiated value.                        |
 | **Incident policy**                | Define the exact criteria for candidate vs confirmed incident, alert correlation, deduplication, severity, and incident-to-ticket transition.                                 |
-| **Workload identity and coverage** | Agree on which sample workloads/services are modeled and how their telemetry maps to registered Nodes/assets.                                                                 |
+| **Workload identity and coverage** | **Confirmed 2026-12-28:** Flow 1 CMDB remains scoped to static physical assets (`NODE`, plus existing `PDU`/`COOLING`). Fast-changing workloads/services are treated as runtime-observed inventory derived from host Stack Auto-Discovery and OTel telemetry (`service.name` keyed by `node_id`), not manually maintained CMDB rows. |
 | **AI evidence and evaluation**     | Finalize evidence boundaries, pattern catalog usage, trace/metric tool access, review requirements, and success measures.                                                     |
 | **Scenario selection**             | Choose the small set of primary E2E demonstrations and identify which components and exception cases each must cover.                                                         |
 
