@@ -8,17 +8,19 @@ info:
     Rack -> Node/PDU/Cooling), Workload runtime nodes (declared or observed via
     agent_id / OTel), and typed causal/containment edges.
 
-    Data Platform (`ar-imms-data-platform`) consumes versioned snapshots via
-    `GET /api/v1/asset-graph` as an L0 raw input rather than maintaining an
-    independent static topology inventory.
+    Data Platform (`ar-imms-data-platform`) and AI SRE read-only workflows
+    consume Asset Graph blast radius via the dedicated internal read API
+    (`contracts/internal/core-sre-read-v1.openapi.yaml`).
 
-    **Wire Compatibility Note (2026-12-28):** The current `core-backend`
-    implementation returns snapshot nodes with `ref`/`status`/`asset_type`,
-    edges with `id`/`src_ref`/`dst_ref`/`source`, and blast-radius results with
-    `max_depth` and `impacted: [{ asset_ref, kind, name, distance, path_edge_kinds }]`.
-    `ar-imms-frontend` normalizes both shapes in
-    `src/services/asset-graph/asset-graph-service.ts`.
+    Aligned directly with `core-backend`:
+    - `src/modules/asset-topology/presentation/graph/asset-graph.controller.ts`
+    - `src/modules/asset-topology/presentation/graph/asset-graph.schemas.ts`
+    - `src/modules/asset-topology/contracts/asset-graph.contract.ts`
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+
+servers:
+  - url: https://api.ar-imms.example.com
+    description: AR-IMMS Core Backend API
 
 paths:
   /api/v1/asset-graph:
@@ -26,30 +28,19 @@ paths:
       operationId: getAssetGraphSnapshot
       summary: Retrieve versioned Asset Graph snapshot
       description: |
-        Returns all graph nodes and typed edges matching optional site/room
-        filters, together with a deterministic `graph_version` SHA-256 content
-        digest for reproducibility in telemetry linking and Data Platform replay.
+        Returns all graph nodes and typed edges matching optional site
+        filtering, together with a deterministic `graph_version` digest for
+        reproducibility in telemetry linking and UI visualization.
       security:
         - HumanAccessToken: []
-        - ServiceAccessToken: []
       x-required-permissions: [asset:read]
       parameters:
         - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
         - name: site_id
           in: query
           required: false
-          description: Filter subgraph to a single Data Center Site (supporting sharding by Site/Room).
+          description: Filter subgraph to a single Data Center Site.
           schema: { type: string, minLength: 1, maxLength: 128 }
-        - name: room_id
-          in: query
-          required: false
-          description: Filter subgraph to a single Room.
-          schema: { type: string, minLength: 1, maxLength: 128 }
-        - name: at
-          in: query
-          required: false
-          description: Optional RFC 3339 point-in-time placement snapshot lookup.
-          schema: { type: string, format: date-time }
       responses:
         '200':
           description: Versioned Asset Graph snapshot.
@@ -82,19 +73,18 @@ paths:
         `cooled_by`, and upstream `depends_on` edges up to `depth` hops.
       security:
         - HumanAccessToken: []
-        - ServiceAccessToken: []
       x-required-permissions: [asset:read]
       parameters:
         - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
         - name: asset_ref
           in: path
           required: true
-          description: Canonical Asset Graph ID (e.g. `asset:node-01`, `workload:node-01:edge-worker`).
+          description: Canonical Asset Graph ID (e.g. `asset:pdu-rack-a1`, `workload:node-01:edge-worker`).
           schema: { $ref: '#/components/schemas/AssetRef' }
         - name: depth
           in: query
           required: false
-          schema: { type: integer, minimum: 1, maximum: 3, default: 2 }
+          schema: { type: integer, minimum: 1, maximum: 6, default: 2 }
       responses:
         '200':
           description: Deterministic blast-radius subgraph.
@@ -132,7 +122,7 @@ paths:
               $ref: '#/components/schemas/CreateRelationRequest'
       responses:
         '201':
-          description: Relation created.
+          description: Explicit relation created.
           content:
             application/json:
               schema:
@@ -142,8 +132,10 @@ paths:
                     required: [data]
                     properties:
                       data:
-                        $ref: '#/components/schemas/GraphEdge'
+                        $ref: '#/components/schemas/CreatedRelation'
         '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
         '409':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
@@ -162,18 +154,29 @@ paths:
           required: true
           schema: { type: string, minLength: 1, maxLength: 128 }
       responses:
-        '204':
-          description: Relation deleted.
+        '200':
+          description: Explicit relation deleted.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        additionalProperties: false
+                        required: [deleted, id]
+                        properties:
+                          deleted: { type: boolean, const: true }
+                          id: { type: string }
         '404':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
 components:
   securitySchemes:
     HumanAccessToken:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-    ServiceAccessToken:
       type: http
       scheme: bearer
       bearerFormat: JWT
@@ -202,44 +205,36 @@ components:
 
     GraphNodeKind:
       type: string
-      enum: [SITE, ROOM, RACK, NODE, PDU, COOLING, WORKLOAD]
+      enum: [site, room, rack, asset, workload]
 
     GraphEdgeKind:
       type: string
       enum: [contains, runs_on, depends_on, powered_by, cooled_by]
 
-    EdgeEvidence:
+    EdgeSource:
       type: string
-      enum: [declared, observed]
+      enum: [derived, explicit]
 
     GraphNode:
       type: object
       additionalProperties: false
-      required: [asset_ref, kind, name]
+      required: [ref, kind, id, name, status, asset_type, labels]
       properties:
-        asset_ref:
+        ref:
           $ref: '#/components/schemas/AssetRef'
         kind:
           $ref: '#/components/schemas/GraphNodeKind'
+        id:
+          type: string
+          minLength: 1
         name:
           type: string
           minLength: 1
           maxLength: 256
-        site_id:
+        status:
+          type: string
+        asset_type:
           type: [string, 'null']
-        room_id:
-          type: [string, 'null']
-        rack_id:
-          type: [string, 'null']
-        asset_id:
-          type: [string, 'null']
-        agent_id:
-          type: [string, 'null']
-        hostname:
-          type: [string, 'null']
-        lifecycle_state:
-          type: [string, 'null']
-          enum: [ACTIVE, MAINTENANCE, RETIRED, null]
         labels:
           type: object
           additionalProperties: { type: string }
@@ -247,37 +242,55 @@ components:
     GraphEdge:
       type: object
       additionalProperties: false
-      required: [edge_id, src_asset_ref, dst_asset_ref, kind, weight, evidence]
+      required: [id, kind, src_ref, dst_ref, weight, source]
       properties:
-        edge_id:
+        id:
           type: string
           minLength: 1
-        src_asset_ref:
-          $ref: '#/components/schemas/AssetRef'
-        dst_asset_ref:
-          $ref: '#/components/schemas/AssetRef'
         kind:
           $ref: '#/components/schemas/GraphEdgeKind'
+        src_ref:
+          $ref: '#/components/schemas/AssetRef'
+        dst_ref:
+          $ref: '#/components/schemas/AssetRef'
         weight:
           type: number
           minimum: 0
-        evidence:
-          $ref: '#/components/schemas/EdgeEvidence'
-        relation_id:
-          type: [string, 'null']
-          description: Present for manually declared edges that can be deleted.
+        source:
+          $ref: '#/components/schemas/EdgeSource'
+
+    CreatedRelation:
+      type: object
+      additionalProperties: false
+      required: [id, src_asset_ref, dst_asset_ref, kind, weight, created_at]
+      properties:
+        id: { type: string, minLength: 1 }
+        src_asset_ref: { $ref: '#/components/schemas/AssetRef' }
+        dst_asset_ref: { $ref: '#/components/schemas/AssetRef' }
+        kind:
+          type: string
+          enum: [depends_on, powered_by, cooled_by]
+        weight: { type: number, minimum: 0.01, maximum: 100.0 }
+        created_at: { type: string, format: date-time }
 
     AssetGraphSnapshot:
       type: object
       additionalProperties: false
-      required: [graph_version, generated_at, nodes, edges]
+      required: [graph_version, generated_at, node_count, edge_count, nodes, edges]
       properties:
         graph_version:
           type: string
-          pattern: '^[0-9a-f]{12,64}$'
+          minLength: 1
+          examples: [agv1_0123456789abcdef]
         generated_at:
           type: string
           format: date-time
+        node_count:
+          type: integer
+          minimum: 0
+        edge_count:
+          type: integer
+          minimum: 0
         nodes:
           type: array
           items: { $ref: '#/components/schemas/GraphNode' }
@@ -285,30 +298,40 @@ components:
           type: array
           items: { $ref: '#/components/schemas/GraphEdge' }
 
+    BlastRadiusImpact:
+      type: object
+      additionalProperties: false
+      required: [asset_ref, kind, name, distance, path_edge_kinds]
+      properties:
+        asset_ref:
+          $ref: '#/components/schemas/AssetRef'
+        kind:
+          $ref: '#/components/schemas/GraphNodeKind'
+        name:
+          type: string
+        distance:
+          type: integer
+          minimum: 0
+        path_edge_kinds:
+          type: array
+          items: { $ref: '#/components/schemas/GraphEdgeKind' }
+
     BlastRadiusResult:
       type: object
       additionalProperties: false
-      required: [root_asset_ref, graph_version, depth, impacted_nodes, edges]
+      required: [root_asset_ref, graph_version, max_depth, impacted]
       properties:
         root_asset_ref:
           $ref: '#/components/schemas/AssetRef'
         graph_version:
           type: string
-        depth:
+        max_depth:
           type: integer
           minimum: 1
-          maximum: 3
-        impacted_nodes:
+          maximum: 6
+        impacted:
           type: array
-          items:
-            type: object
-            required: [node, hop_distance]
-            properties:
-              node: { $ref: '#/components/schemas/GraphNode' }
-              hop_distance: { type: integer, minimum: 0 }
-        edges:
-          type: array
-          items: { $ref: '#/components/schemas/GraphEdge' }
+          items: { $ref: '#/components/schemas/BlastRadiusImpact' }
 
     CreateRelationRequest:
       type: object

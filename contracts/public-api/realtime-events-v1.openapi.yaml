@@ -14,11 +14,15 @@ info:
     - The server emits an initial `event: heartbeat` frame immediately (`t=0ms`)
       upon subscription so NestJS commits and flushes HTTP response headers
       immediately instead of waiting for the 25s interval tick.
-    - Response headers explicitly include:
-      - `Content-Type: text/event-stream; charset=utf-8`
-      - `Cache-Control: no-cache, no-transform`
+    - Runtime wire headers emitted by NestJS 11 `SseStream`:
+      - `Content-Type: text/event-stream` (NestJS 11 overrides the controller `@Header` charset suffix on the wire)
+      - `Cache-Control: private, no-cache, no-store, must-revalidate, max-age=0, no-transform` (controller sets `no-cache, no-transform`)
       - `X-Accel-Buffering: no`
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+
+servers:
+  - url: https://api.ar-imms.example.com
+    description: AR-IMMS Core Backend API
 
 paths:
   /api/v1/events/stream:
@@ -69,10 +73,10 @@ paths:
           description: Server-Sent Events stream with immediate initial heartbeat (`t=0ms`) and 25s recurring heartbeat frames.
           headers:
             Cache-Control:
-              description: Disables proxy buffering and transformation.
+              description: Disables proxy buffering and transformation (`private, no-cache, no-store, must-revalidate, max-age=0, no-transform` on the wire).
               schema:
                 type: string
-                example: no-cache, no-transform
+                example: private, no-cache, no-store, must-revalidate, max-age=0, no-transform
             X-Accel-Buffering:
               description: Disables Nginx/reverse-proxy response buffering.
               schema:
@@ -90,6 +94,12 @@ paths:
           $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
 
 components:
+  securitySchemes:
+    HumanAccessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
   schemas:
     RealtimeEventEnvelope:
       type: object
