@@ -10,12 +10,16 @@ info:
     - `ar-imms-data-platform/src/ai_runtime/app.py`
     - `ar-imms-data-platform/src/ai_runtime/scheduling/router.py`
     - `ar-imms-data-platform/src/contracts/v1/investigation.py`
+    - `ar-imms-data-platform/src/contracts/v1/harness.py`
+    - `ar-imms-data-platform/src/contracts/v1/orchestration.py`
+    - `ar-imms-data-platform/src/contracts/v1/llm.py`
     - `ar-imms-data-platform/src/contracts/v1/scheduling.py`
 
     Boundary & Authentication invariants:
     - Read-only AI boundary: strictly free of `storage.store` / write access.
     - Dispatch auth is fail-closed via bearer tokens:
-      - `/v1/investigations` verifies `SRE_AGENT_DISPATCH_TOKEN`.
+      - `/v1/investigations`, `/v1/investigations/{investigation_id}/status`,
+        and `/v1/chat` verify `SRE_AGENT_DISPATCH_TOKEN`.
       - `/v1/scheduling/propose` and `/v1/scheduling/scan` verify the first
         non-empty secret among `SCHEDULING_AGENT_DISPATCH_TOKEN`,
         `SCHEDULING_AGENT_TOKEN`, or `SRE_AGENT_DISPATCH_TOKEN`.
@@ -36,9 +40,11 @@ servers:
 
 tags:
   - name: Health
-    description: Liveness probe for the AI Runtime FastAPI service.
+    description: Liveness probe and Prometheus drift metrics for the AI Runtime FastAPI service.
   - name: Investigations
-    description: Read-only AI SRE incident investigation dispatch.
+    description: Read-only AI SRE incident investigation dispatch and job status.
+  - name: Chat
+    description: Grounded read-only operator SRE chat harness execution.
   - name: Scheduling
     description: Proposal-only Scheduling Agent on-demand and proactive scan endpoints.
 
@@ -56,6 +62,46 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthzResponse'
+
+  /metrics:
+    get:
+      operationId: getAiRuntimeMetrics
+      summary: Prometheus drift metrics for AI Runtime
+      tags: [Health]
+      security: []
+      responses:
+        '200':
+          description: Prometheus text exposition format metrics for drift counters.
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /v1/investigations/{investigation_id}/status:
+    get:
+      operationId: getInvestigationStatus
+      summary: Fetch durable status of an asynchronous investigation job
+      tags: [Investigations]
+      security:
+        - InvestigationDispatchToken: []
+      parameters:
+        - name: investigation_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Investigation job record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvestigationJobV1'
+        '401':
+          $ref: '#/components/responses/HttpError'
+        '404':
+          $ref: '#/components/responses/HttpError'
+        '503':
+          $ref: '#/components/responses/HttpError'
 
   /v1/investigations:
     post:
@@ -99,6 +145,55 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/InvestigationAcceptedResponse'
+        '401':
+          $ref: '#/components/responses/HttpError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/HttpError'
+
+  /v1/chat:
+    post:
+      operationId: runSreChat
+      summary: Execute or enqueue a read-only AI SRE operator chat turn
+      description: |
+        Authenticates via `SRE_AGENT_DISPATCH_TOKEN`.
+        When `event_callback_url` is set and `sync=false`, returns `202 Accepted`
+        and streams harness progress events plus terminal `answer.final` /
+        `run.failed` callbacks. When `sync=true` or `event_callback_url` is
+        absent, executes synchronously and returns `200 OK` with `ChatResponseV1`.
+      tags: [Chat]
+      security:
+        - InvestigationDispatchToken: []
+      parameters:
+        - name: sync
+          in: query
+          required: false
+          description: Force synchronous execution and return `ChatResponseV1` in the `200` response.
+          schema:
+            type: boolean
+            default: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatRequestV1'
+      responses:
+        '200':
+          description: Synchronous `ChatResponseV1` result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatResponseV1'
+        '202':
+          description: Chat turn accepted for asynchronous background execution and callback delivery.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatAcceptedResponse'
+        '400':
+          $ref: '#/components/responses/HttpError'
         '401':
           $ref: '#/components/responses/HttpError'
         '422':
@@ -884,3 +979,204 @@ components:
         proposals:
           type: array
           items: { $ref: '#/components/schemas/SchedulingProposalCallbackV1' }
+
+    JobStatus:
+      type: string
+      enum: [QUEUED, RUNNING, CALLBACK_PENDING, COMPLETED, FAILED]
+
+    InvestigationJobV1:
+      type: object
+      additionalProperties: false
+      required:
+        - job_id
+        - incident_id
+        - status
+        - attempts
+        - max_attempts
+        - request_payload
+        - created_at
+        - updated_at
+      properties:
+        job_id: { type: string, minLength: 1 }
+        incident_id: { type: string, minLength: 1 }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        attempts: { type: integer, minimum: 0 }
+        max_attempts: { type: integer, minimum: 1 }
+        request_payload:
+          type: object
+          additionalProperties: true
+        callback_url: { type: [string, 'null'] }
+        callback_payload:
+          type: [object, 'null']
+          additionalProperties: true
+        last_error: { type: [string, 'null'] }
+        created_at: { type: string }
+        updated_at: { type: string }
+        lease_until: { type: [string, 'null'] }
+
+    ChatIntent:
+      type: string
+      enum:
+        - incident_history
+        - incident_investigation
+        - metric_health_check
+        - runbook_guidance
+        - topology_impact
+        - general_qa
+
+    StopReason:
+      type: string
+      enum:
+        - SUFFICIENT_EVIDENCE
+        - NO_NEW_INFORMATION
+        - BUDGET_MAX_ROUNDS
+        - BUDGET_MAX_STEPS
+        - BUDGET_MAX_TOOL_CALLS
+        - BUDGET_MAX_TOKENS
+        - DEADLINE_EXCEEDED
+        - MODEL_CONCLUDED
+
+    InvestigationBudgetV1:
+      type: object
+      additionalProperties: false
+      properties:
+        max_rounds: { type: integer, minimum: 1, maximum: 8, default: 4 }
+        max_steps: { type: integer, minimum: 1, maximum: 20, default: 10 }
+        max_tool_calls: { type: integer, minimum: 1, maximum: 40, default: 16 }
+        max_total_tokens: { type: integer, minimum: 1000, default: 32000 }
+        deadline_seconds: { type: integer, minimum: 1, maximum: 300, default: 90 }
+        min_confidence_to_stop: { type: number, minimum: 0.0, maximum: 1.0, default: 0.78 }
+        min_corroborated_signals: { type: integer, minimum: 1, default: 2 }
+
+    StopDecisionV1:
+      type: object
+      additionalProperties: false
+      required: [should_stop, reason]
+      properties:
+        should_stop: { type: boolean }
+        reason: { $ref: '#/components/schemas/StopReason' }
+        current_confidence: { type: number, minimum: 0.0, maximum: 1.0, default: 0.0 }
+        corroborated_signal_types:
+          type: array
+          items: { type: string }
+        rounds_used: { type: integer, minimum: 0, default: 0 }
+        tool_calls_used: { type: integer, minimum: 0, default: 0 }
+        tokens_used: { type: integer, minimum: 0, default: 0 }
+        elapsed_ms: { type: integer, minimum: 0, default: 0 }
+
+    HarnessStepLogV1:
+      type: object
+      additionalProperties: false
+      required: [step_index, phase, summary, timestamp]
+      properties:
+        step_index: { type: integer, minimum: 0 }
+        phase:
+          type: string
+          enum: [intent_route, llm_think, tool_call, compaction, finalize]
+        tool_name: { type: [string, 'null'] }
+        tool_args_redacted:
+          type: [object, 'null']
+          additionalProperties: true
+        ok: { type: boolean, default: true }
+        summary: { type: string }
+        tokens_delta: { type: integer, minimum: 0, default: 0 }
+        duration_ms: { type: integer, minimum: 0, default: 0 }
+        timestamp: { type: string }
+
+    LLMUsage:
+      type: object
+      additionalProperties: false
+      properties:
+        prompt_tokens: { type: integer, minimum: 0, default: 0 }
+        completion_tokens: { type: integer, minimum: 0, default: 0 }
+        total_tokens: { type: integer, minimum: 0, default: 0 }
+
+    ChatHistoryMessageV1:
+      type: object
+      additionalProperties: false
+      required: [role, content]
+      properties:
+        role:
+          type: string
+          enum: [user, assistant]
+        content: { type: string, maxLength: 8000 }
+
+    ChatRequestV1:
+      type: object
+      description: Tolerant inbound consumer (`extra='ignore'`) dispatched by `core-backend`.
+      required: [run_id, session_id, message]
+      properties:
+        schema_version: { type: string, default: '1.0' }
+        ext:
+          type: object
+          additionalProperties: { type: string }
+        run_id: { type: string, minLength: 1 }
+        session_id: { type: string, minLength: 1 }
+        message: { type: string, minLength: 1, maxLength: 4000 }
+        history:
+          type: array
+          items: { $ref: '#/components/schemas/ChatHistoryMessageV1' }
+        actor_id: { type: string, minLength: 1, default: operator }
+        actor_role: { type: string, minLength: 1, default: OPERATOR }
+        allowed_asset_refs:
+          oneOf:
+            - type: array
+              items: { type: string }
+            - type: 'null'
+        allowed_permissions:
+          type: array
+          items: { type: string }
+        context_hints:
+          type: object
+          additionalProperties: true
+        event_callback_url: { type: [string, 'null'], format: uri }
+        budget: { $ref: '#/components/schemas/InvestigationBudgetV1' }
+
+    ChatAcceptedResponse:
+      type: object
+      additionalProperties: false
+      required: [accepted, run_id, session_id]
+      properties:
+        accepted: { type: boolean, const: true }
+        run_id: { type: string }
+        session_id: { type: string }
+
+    ChatResponseV1:
+      type: object
+      additionalProperties: false
+      required:
+        - schema_version
+        - run_id
+        - session_id
+        - detected_intent
+        - status
+        - answer
+        - stop_decision
+      properties:
+        schema_version: { type: string, default: '1.0' }
+        ext:
+          type: object
+          additionalProperties: { type: string }
+        run_id: { type: string }
+        session_id: { type: string }
+        detected_intent: { $ref: '#/components/schemas/ChatIntent' }
+        status:
+          type: string
+          enum: [ok, degraded, abstain]
+        answer: { type: string }
+        evidence_refs:
+          type: array
+          items: { $ref: '#/components/schemas/EvidenceRef' }
+        citations:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        missing_data:
+          type: array
+          items: { type: string }
+        step_ledger:
+          type: array
+          items: { $ref: '#/components/schemas/HarnessStepLogV1' }
+        stop_decision: { $ref: '#/components/schemas/StopDecisionV1' }
+        usage: { $ref: '#/components/schemas/LLMUsage' }
