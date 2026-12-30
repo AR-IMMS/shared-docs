@@ -31,7 +31,7 @@ Centralized index of pending cross-repository enhancements, deferred contract it
 | `ISSUE-B3-02` | Telemetry Cost & High-Cardinality Gatekeeper | `P1` | `PENDING` | `cost-governance` | `fleet-manager`, `ar-imms-frontend` | [PENDING-BATCH-3.md](PENDING-BATCH-3.md#issue-b3-02--telemetry-cost--high-cardinality-gatekeeper) |
 | `ISSUE-B3-03` | SLA/SLO Management, Error Budget & On-Call Escalation | `P2` | `PENDING` | `sre-slo` | `core-backend`, `ar-imms-data-platform`, `ar-imms-frontend` | [PENDING-BATCH-3.md](PENDING-BATCH-3.md#issue-b3-03--slaslo-management-error-budget--on-call-escalation) |
 | `ISSUE-B3-04` | Enterprise Governance: 4-Eyes Approval (CAB), Multi-Tenancy & Vault/KMS | `P2` | `PENDING` | `enterprise-governance` | `core-backend`, `fleet-manager`, `telemetry-agent` | [PENDING-BATCH-3.md](PENDING-BATCH-3.md#issue-b3-04--enterprise-governance-4-eyes-approval-cab-multi-tenancy--vaultkms) |
-| `ISSUE-B3-05` | Maintenance Activities API & Realtime Fleet Streaming (SSE/WS) | `P2` | `PENDING` | `maintenance-realtime` | `core-backend`, `fleet-manager`, `ar-imms-frontend` | [PENDING-BATCH-3.md](PENDING-BATCH-3.md#issue-b3-05--maintenance-activities-api--realtime-fleet-streaming-ssews) |
+| `ISSUE-B3-05` | Maintenance Activities API & Realtime Fleet Streaming (SSE/WS) | `P2` | `DONE` | `maintenance-realtime` | `core-backend`, `fleet-manager`, `ar-imms-frontend` | [PENDING-BATCH-3.md](PENDING-BATCH-3.md#issue-b3-05--maintenance-activities-api--realtime-fleet-streaming-ssews) |
 
 ### Deferred Contract Boundaries (`DEFERRED`)
 

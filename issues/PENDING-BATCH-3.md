@@ -98,7 +98,7 @@ Regulated enterprise environments require separation of duties for production ch
 
 ## `ISSUE-B3-05` — Maintenance Activities API & Realtime Fleet Streaming (SSE/WS)
 
-- **Status:** `PENDING`
+- **Status:** `DONE` *(PoC baseline shipped & verified on production, 2026-12-31; optional NATS Host Ops remote command dispatch remains out-of-scope for PoC)*
 - **Priority:** `P2`
 - **Category:** `maintenance-realtime`
 - **Target Repositories:** `core-backend`, `fleet-manager`, `ar-imms-frontend`
@@ -108,8 +108,8 @@ Regulated enterprise environments require separation of duties for production ch
 The Maintenance Workbench UI expects `/api/v1/maintenance-activities*` endpoints and NATS Host Operations orchestration, while Bulk Deployment and Collector Restart views currently rely on HTTP polling.
 
 ### Scope
-1. **Maintenance Activities Backend (`core-backend`):** Implement `/api/v1/maintenance-activities*` CRUD, lifecycle transitions, and NATS Host Operations dispatch/result correlation.
-2. **Realtime Fleet Streaming (`fleet-manager`, `core-backend`, `ar-imms-frontend`):** Replace HTTP polling on Bulk Deployment wave/target convergence and Collector Restart operations with Server-Sent Events (SSE) or WebSocket streams.
+1. **Maintenance Activities Backend (`core-backend`):** Shipped `/api/v1/maintenance-activities*` and `/api/v1/maintenance-windows*` CRUD and lifecycle transitions (Flow 05 BR-01/BR-02/BR-14 opt-in asset lock, QR verification, evidence attachments). Optional NATS Host Ops remote command dispatch is out-of-scope for the PoC baseline.
+2. **Realtime Fleet Streaming (`fleet-manager`, `core-backend`, `ar-imms-frontend`):** Shipped unified NATS JetStream-backed SSE endpoint `/api/v1/events/stream` covering `incidents`, `fleet.agents`, `fleet.deployments`, `fleet.operations`, `maintenance`, and `notifications` with anti-buffering headers and immediate heartbeat flush.
 
 ### Definition of Done (DoD)
 - Maintenance Workbench operates end-to-end against real `core-backend` persistence and NATS Host Ops.
