@@ -381,6 +381,7 @@ paths:
         - Agent Inventory
       operationId: listFleetAgents
       summary: List Fleet Agents
+      description: Returns cursor-paginated Fleet Agents. Historical `REVOKED` agents superseded by an `ACTIVE` or newer enrollment on the same `node_id` are excluded (they remain directly readable via `GET /api/v1/fleet/agents/{agentId}` for audit traceability).
       x-required-permissions:
         - fleet:read
       parameters:
@@ -481,7 +482,7 @@ paths:
         - Agent Inventory
       operationId: getFleetInventorySummary
       summary: Get Fleet-managed Agent inventory summary
-      description: Returns an on-demand summary of Fleet-managed Agents (excluding legacy bindings), including trust status, connectivity (`ONLINE | OFFLINE` derived from persisted `identity_agents.last_seen_at` within 90s), 24h staleness, recent enrollment, and rollout config state counts.
+      description: Returns an on-demand summary of Fleet-managed Agents (excluding legacy bindings and historical `REVOKED` agents superseded by an `ACTIVE` or newer enrollment on the same `node_id`), including trust status, connectivity (`ONLINE | OFFLINE` derived from persisted `identity_agents.last_seen_at` within 90s), 24h staleness, recent enrollment, and rollout config state counts.
       x-required-permissions:
         - fleet:read
       responses:
@@ -515,6 +516,7 @@ paths:
         - Agent Inventory
       operationId: getFleetAgent
       summary: Get Fleet Agent with Core asset context
+      description: Returns a Fleet Agent by ID, including superseded historical `REVOKED` agents for audit traceability.
       x-required-permissions:
         - fleet:read
       parameters:
