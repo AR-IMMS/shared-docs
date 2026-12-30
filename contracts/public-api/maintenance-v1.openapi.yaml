@@ -44,6 +44,14 @@ paths:
           in: query
           required: false
           schema: { type: string }
+        - name: schedule_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: maintenance_window_id
+          in: query
+          required: false
+          schema: { type: string }
       responses:
         '200':
           description: Cursor-paginated list of Maintenance Activities.
@@ -502,6 +510,12 @@ components:
           default: []
         requires_asset_lock: { type: boolean, default: false }
         assigned_to: { type: [string, 'null'], maxLength: 128 }
+        schedule_id: { type: [string, 'null'], maxLength: 128 }
+        occurrence_id: { type: [string, 'null'], maxLength: 128 }
+        maintenance_window_id: { type: [string, 'null'], maxLength: 128 }
+        scheduled_start_at_utc: { type: [string, 'null'], format: date-time }
+        scheduled_end_at_utc: { type: [string, 'null'], format: date-time }
+        due_at_utc: { type: [string, 'null'], format: date-time }
         steps:
           type: array
           maxItems: 100
@@ -595,6 +609,12 @@ components:
         abort_reason: { type: [string, 'null'] }
         cancel_reason: { type: [string, 'null'] }
         assigned_to: { type: [string, 'null'] }
+        schedule_id: { type: [string, 'null'] }
+        occurrence_id: { type: [string, 'null'] }
+        maintenance_window_id: { type: [string, 'null'] }
+        scheduled_start_at_utc: { type: [string, 'null'], format: date-time }
+        scheduled_end_at_utc: { type: [string, 'null'], format: date-time }
+        due_at_utc: { type: [string, 'null'], format: date-time }
         created_by: { type: string }
         started_by: { type: [string, 'null'] }
         completed_by: { type: [string, 'null'] }

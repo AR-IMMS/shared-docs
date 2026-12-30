@@ -3,31 +3,55 @@ info:
   title: AR-IMMS Core Audit API
   version: 1.0.0
   description: |
-    Read-only API for querying immutable audit records.
-    Audit records are created from internal events; clients cannot submit them.
-    Access requires an authenticated principal with the audit:read permission.
-    The authentication scheme is defined by the IAM contract.
+    Public Core HTTP API contract for immutable append-only Audit events,
+    hash-chain verification, and SIEM exports (NDJSON and CEF:0).
+
+    Verified directly against:
+    - `core-backend/src/modules/audit/presentation/audit.controller.ts`
+    - `core-backend/src/modules/audit/presentation/fleet-audit.controller.ts`
+    - `core-backend/src/modules/audit/presentation/audit-event-query.schema.ts`
+
+    Cross-reference note: `/api/v1/fleet/audit-events` and
+    `/api/v1/fleet/agents/{agentId}/audit-events` are also surfaced in
+    `./fleet-management-v1.openapi.yaml` for Fleet Management consumers.
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+
+servers:
+  - url: https://api.ar-imms.local
+    description: AR-IMMS Core API
+
+tags:
+  - name: Audit
+    description: Global immutable Audit event queries, single-event lookup, SIEM export, and hash-chain verification.
+  - name: Fleet Audit
+    description: Fleet-scoped Audit queries across Config, Rollout, Ops, Policy, and Agent lifecycle.
 
 paths:
   /api/v1/audit/events:
     get:
       operationId: listAuditEvents
-      summary: List audit events
+      summary: List immutable Audit events, verify hash chain, or export SIEM feed
       description: |
-        Returns audit events in descending occurred_at order.
-        event_id is used as a stable tie-breaker for cursor pagination.
-        occurred_from must be earlier than or equal to occurred_to.
-      tags:
-        - Audit
+        Supports cursor-paginated JSON listing, sequential SHA-256 hash-chain
+        verification (`verify_hash_chain=true`), and streaming SIEM export
+        (`export=ndjson` or `export=cef`).
+      tags: [Audit]
       security:
         - HumanAccessToken: []
       x-required-permissions: [audit:read]
       parameters:
-        - $ref: ./core-api-baseline.openapi.yaml#/components/parameters/PageSize
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - name: page_size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
         - name: cursor
           in: query
           required: false
-          description: Opaque pagination cursor. Clients must not decode or construct it.
           schema:
             type: string
             minLength: 1
@@ -35,14 +59,12 @@ paths:
         - name: occurred_from
           in: query
           required: false
-          description: Inclusive lower bound for the event occurrence time.
           schema:
             type: string
             format: date-time
         - name: occurred_to
           in: query
           required: false
-          description: Inclusive upper bound for the event occurrence time.
           schema:
             type: string
             format: date-time
@@ -56,10 +78,8 @@ paths:
         - name: agent_id
           in: query
           required: false
-          description: Completed Fleet enrollment and revoke audit facts for this Agent.
           schema:
-            type: string
-            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            $ref: '#/components/schemas/CanonicalUuid'
         - name: action
           in: query
           required: false
@@ -91,33 +111,25 @@ paths:
         - name: export
           in: query
           required: false
-          description: Export current page as raw NDJSON (`ndjson`) or ArcSight CEF (`cef`) without JSON envelope wrapping.
+          description: Export format (`ndjson` or `cef`). Case-insensitive in controller; invalid values return `400`.
           schema:
             type: string
             enum: [ndjson, cef]
         - name: verify_hash_chain
           in: query
           required: false
-          description: When `true`, verifies the SHA-256 hash chain over recent audit records and returns verification status.
           schema:
             type: string
             enum: ['true', 'false']
       responses:
         '200':
-          description: A page of audit events (JSON), raw NDJSON/CEF export, or hash-chain verification report.
+          description: Cursor-paginated Audit records, hash-chain verification result (`verify_hash_chain=true`), or SIEM export (`export=ndjson|cef`).
           content:
             application/json:
               schema:
-                allOf:
-                  - $ref: ./core-api-baseline.openapi.yaml#/components/schemas/ListResponse
-                  - type: object
-                    properties:
-                      data:
-                        type: array
-                        items:
-                          $ref: '#/components/schemas/AuditEvent'
-                      pagination:
-                        $ref: ./core-api-baseline.openapi.yaml#/components/schemas/CursorPagination
+                oneOf:
+                  - $ref: '#/components/schemas/AuditRecordListResponse'
+                  - $ref: '#/components/schemas/AuditHashChainSingleResponse'
             application/x-ndjson:
               schema:
                 type: string
@@ -125,94 +137,100 @@ paths:
               schema:
                 type: string
         '400':
-          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
         '401':
-          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
         '403':
-          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
   /api/v1/audit/events/export:
     get:
       operationId: exportAuditEventsStream
       summary: Stream audit events across multiple cursor pages as raw NDJSON or CEF
-      description: |
-        Bypasses the 100-record list pagination limit by streaming paginated
+      description: 'Bypasses the 100-record list pagination limit by streaming paginated
+
         chunks until `max_records` is reached or no matching events remain.
+
         Always returns raw output without the standard JSON response envelope.
+
+        '
       tags:
-        - Audit
+      - Audit
       security:
-        - HumanAccessToken: []
-      x-required-permissions: [audit:read]
+      - HumanAccessToken: []
+      x-required-permissions:
+      - audit:read
       parameters:
-        - name: format
-          in: query
-          required: false
-          schema:
-            type: string
-            enum: [ndjson, cef]
-            default: ndjson
-        - name: max_records
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 50000
-            default: 10000
-        - name: occurred_from
-          in: query
-          required: false
-          schema:
-            type: string
-            format: date-time
-        - name: occurred_to
-          in: query
-          required: false
-          schema:
-            type: string
-            format: date-time
-        - name: actor_id
-          in: query
-          required: false
-          schema:
-            type: string
-            minLength: 1
-            maxLength: 256
-        - name: agent_id
-          in: query
-          required: false
-          schema:
-            type: string
-            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
-        - name: action
-          in: query
-          required: false
-          schema:
-            type: string
-            minLength: 1
-            maxLength: 256
-        - name: resource_type
-          in: query
-          required: false
-          schema:
-            type: string
-            minLength: 1
-            maxLength: 256
-        - name: resource_id
-          in: query
-          required: false
-          schema:
-            type: string
-            minLength: 1
-            maxLength: 256
-        - name: request_id
-          in: query
-          required: false
-          schema:
-            type: string
-            minLength: 1
-            maxLength: 256
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - ndjson
+          - cef
+          default: ndjson
+      - name: max_records
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 50000
+          default: 10000
+      - name: occurred_from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - name: occurred_to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - name: actor_id
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      - name: agent_id
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      - name: action
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      - name: resource_type
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      - name: resource_id
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      - name: request_id
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
       responses:
         '200':
           description: Streamed raw NDJSON or CEF audit export.
@@ -233,13 +251,13 @@ paths:
   /api/v1/audit/events/{event_id}:
     get:
       operationId: getAuditEvent
-      summary: Get an audit event
-      tags:
-        - Audit
+      summary: Get one immutable Audit event by ID
+      tags: [Audit]
       security:
         - HumanAccessToken: []
       x-required-permissions: [audit:read]
       parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
         - name: event_id
           in: path
           required: true
@@ -248,22 +266,180 @@ paths:
             minLength: 1
       responses:
         '200':
-          description: The requested audit event.
+          description: Audit event detail.
           content:
             application/json:
               schema:
-                allOf:
-                  - $ref: ./core-api-baseline.openapi.yaml#/components/schemas/SingleResponse
-                  - type: object
-                    properties:
-                      data:
-                        $ref: '#/components/schemas/AuditEvent'
+                $ref: '#/components/schemas/AuditRecordSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
         '401':
-          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
         '403':
-          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
         '404':
-          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/fleet/audit-events:
+    get:
+      operationId: listFleetAuditEvents
+      summary: List Fleet audit events across Config, Rollout, Ops & Policy
+      description: |
+        Lists Fleet audit events. Passing `export` (`ndjson` or `cef`) or
+        `verify_hash_chain=true` additionally requires `audit:read`.
+      tags: [Fleet Audit]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [fleet:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: agent_id
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/CanonicalUuid'
+        - name: actor_id
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+        - name: revision_id
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/CanonicalUuid'
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: export
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [ndjson, cef]
+        - name: verify_hash_chain
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ['true', 'false']
+      responses:
+        '200':
+          description: Cursor-paginated Fleet audit events, hash-chain verification result (`verify_hash_chain=true`), or SIEM export (`export=ndjson|cef`).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuditRecordListResponse'
+                  - $ref: '#/components/schemas/AuditHashChainSingleResponse'
+            application/x-ndjson:
+              schema:
+                type: string
+            text/plain:
+              schema:
+                type: string
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/fleet/agents/{agentId}/audit-events:
+    get:
+      operationId: listAgentAuditEvents
+      summary: List chronological Fleet lifecycle and operational audit events for one Agent
+      tags: [Fleet Audit]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [fleet:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/CanonicalUuid'
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Cursor-paginated chronological Fleet audit events for the Agent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditRecordListResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
 components:
   securitySchemes:
@@ -271,10 +447,57 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: IAM-issued bearer access token; current permissions are resolved server-side.
+
   schemas:
-    AuditEvent:
+    CanonicalUuid:
+      type: string
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      description: Lowercase canonical UUID string.
+
+    AuditActor:
       type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type: { type: string }
+        id: { type: string }
+
+    AuditResource:
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type: { type: string }
+        id: { type: string }
+
+    AuditChangeValue:
+      oneOf:
+        - type: string
+        - type: number
+        - type: boolean
+        - type: 'null'
+        - type: array
+          items: { type: string }
+
+    AuditChange:
+      type: object
+      additionalProperties: false
+      required: [field]
+      properties:
+        field: { type: string }
+        before: { $ref: '#/components/schemas/AuditChangeValue' }
+        after: { $ref: '#/components/schemas/AuditChangeValue' }
+
+    AuditContext:
+      type: object
+      additionalProperties: false
+      properties:
+        request_id: { type: string }
+        trace_id: { type: string }
+
+    AuditRecordView:
+      type: object
+      additionalProperties: false
       required:
         - event_id
         - event_type
@@ -285,110 +508,56 @@ components:
         - action
         - resource
         - changes
+        - context
       properties:
-        event_id:
-          type: string
-          minLength: 1
-          description: Stable identifier used for deduplication.
-        event_type:
-          type: string
-          minLength: 1
-          description: Internal event type that produced this audit record.
-        event_schema_version:
-          type: integer
-          minimum: 1
-        occurred_at:
-          type: string
-          format: date-time
-          description: Time when the business action occurred.
-        recorded_at:
-          type: string
-          format: date-time
-          description: Time when the audit record was persisted.
-        actor:
-          $ref: '#/components/schemas/AuditActor'
-        action:
-          type: string
-          minLength: 1
-          description: Business action performed on the resource.
-        resource:
-          $ref: '#/components/schemas/AuditResource'
+        event_id: { type: string }
+        event_type: { type: string }
+        event_schema_version: { type: integer, minimum: 1 }
+        occurred_at: { type: string, format: date-time }
+        recorded_at: { type: string, format: date-time }
+        actor: { $ref: '#/components/schemas/AuditActor' }
+        action: { type: string }
+        resource: { $ref: '#/components/schemas/AuditResource' }
         changes:
           type: array
-          description: Allowlisted field changes; full resource snapshots are not returned. String arrays are supported for audit.fact v2; additional_permissions arrays are catalog-validated and contain no duplicates.
-          items:
-            $ref: '#/components/schemas/AuditChange'
-        context:
-          $ref: '#/components/schemas/AuditContext'
+          items: { $ref: '#/components/schemas/AuditChange' }
+        context: { $ref: '#/components/schemas/AuditContext' }
 
-    AuditActor:
+    AuditHashChainVerificationResult:
       type: object
-      required:
-        - type
-        - id
+      additionalProperties: false
+      required: [valid, checked_count]
       properties:
-        type:
-          type: string
-          minLength: 1
-        id:
-          type: string
-          minLength: 1
+        valid: { type: boolean }
+        checked_count: { type: integer, minimum: 0 }
+        broken_at_seq: { type: integer, minimum: 0 }
+        broken_event_id: { type: string }
+        latest_seq: { type: integer, minimum: 0 }
+        latest_hash: { type: string }
 
-    AuditResource:
-      type: object
-      required:
-        - type
-        - id
-      properties:
-        type:
-          type: string
-          minLength: 1
-        id:
-          type: string
-          minLength: 1
+    AuditRecordSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/AuditRecordView' }
 
-    AuditChange:
-      type: object
-      anyOf:
-        - required: [before]
-        - required: [after]
-      required:
-        - field
-      properties:
-        field:
-          type: string
-          minLength: 1
-          description: Changed field path.
-        before:
-          $ref: '#/components/schemas/AuditValue'
-          description: Previous scalar or flat string-array value, when present.
-        after:
-          $ref: '#/components/schemas/AuditValue'
-          description: New scalar or flat string-array value, when present.
+    AuditRecordListResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/ListResponse'
+        - type: object
+          required: [data, meta, pagination]
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/AuditRecordView' }
+            pagination: { $ref: './core-api-baseline.openapi.yaml#/components/schemas/CursorPagination' }
 
-    AuditValue:
-      description: v1 scalar value or v2 scalar/flat string-array value.
-      oneOf:
-        - type: string
-        - type: number
-        - type: boolean
-        - type: 'null'
-        - type: array
-          maxItems: 64
-          items:
-            type: string
-
-    AuditContext:
-      type: object
-      properties:
-        request_id:
-          type: string
-          minLength: 1
-          maxLength: 128
-        trace_id:
-          type: string
-          pattern: '^[0-9a-f]{32}$'
-        source:
-          type: string
-          minLength: 1
-          description: Source module or system that emitted the event.
+    AuditHashChainSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/AuditHashChainVerificationResult' }

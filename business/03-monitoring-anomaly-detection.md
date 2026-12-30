@@ -214,3 +214,72 @@ stateDiagram-v2
 | **OD-13** | Simulation selection | **Open for implementation plan:** PDU/power or cooling; only one required for extensibility demo. |
 
 **Documentation policy:** This file specifies the cross-team business behavior. Exact OTLP schemas, metric names, alert labels, Grafana configuration, API payloads, data persistence, detector algorithms and concrete deployment belong to the corresponding architecture, contract, integration and repository-local documentation. Proposed technical choices must not be presented as verified source implementation.
+
+---
+
+## 13. Bổ sung triển khai thực tế: Alert Suppression & Window Reconciliation
+
+> **Đối chiếu mã nguồn:** `core-backend/src/modules/monitoring/application/ingest-alerts.use-case.ts`, `reconcile-closed-window.use-case.ts`, `contracts/v1/alert-suppression-window.v1.ts`, `presentation/monitoring.controller.ts`
+
+Trong thực tế vận hành Data Center, cảnh báo (Alert) phát sinh từ các tài sản đang bảo trì hợp lệ cần được kiểm soát để không tạo Incident giả, nhưng vẫn phải **giữ nguyên dấu vết quan sát** và **tự động đối soát lại** ngay khi cửa sổ bảo trì kết thúc.
+
+### 13.1 Cơ chế Alert Suppression hai tầng khi Ingest (`POST /api/v1/monitoring/alerts/grafana`)
+
+Khi webhook Grafana gửi alert vào `IngestAlertsUseCase`, từng alert được phân giải danh tính qua `AssetGraphQueriesPort.resolveTelemetryTarget(...)`. Nếu `link_status === 'LINKED'`, hệ thống đánh giá `suppression_state` theo thứ tự ưu tiên sau:
+
+| `suppression_state` | Điều kiện kích hoạt | Hành vi đối với Alert & Incident |
+| --- | --- | --- |
+| `ASSET_MAINTENANCE` | Asset liên kết có `target_lifecycle_state === 'MAINTENANCE'` (đang khóa bảo trì tài sản ở Flow 01/05). | Alert vẫn được lưu vào `monitoring` (`store.upsertAlert`), đếm vào `suppressed` trong summary, **không** đưa vào `IncidentAlertCorrelatorPort`. |
+| `SCHEDULED_WINDOW` | Asset không ở trạng thái `MAINTENANCE`, nhưng `AlertSuppressionWindowEvaluatorPort` (`SchedulingWindowQueriesAdapter`) xác nhận `asset_ref` (hoặc `site_id`/`room_id`/`rack_id` chứa nó) đang nằm trong một `MaintenanceWindow` có trạng thái `ACTIVE`. | Alert được lưu kèm `suppression_state = 'SCHEDULED_WINDOW'` và `suppressed_by_window_id = <windowId>`, đếm vào `suppressed`, **không** tương quan thành Incident trong thời gian cửa sổ mở. |
+| `NONE` | Alert thuộc `UNRESOLVED` hoặc Asset đang `ACTIVE` ngoài mọi Maintenance Window. | Alert đi qua luồng `correlator.correlateAlert(...)` để gắn vào Incident đang mở hoặc tạo `CANDIDATE` mới. |
+
+Người vận hành có thể truy vấn và lọc trực tiếp theo trạng thái suppression và vị trí trên `GET /api/v1/monitoring/alerts` (`monitoring:read`) thông qua các query params: `suppression_state` (`NONE` | `ASSET_MAINTENANCE` | `SCHEDULED_WINDOW`), `site_id`, `room_id`, `rack_id`, `signal_class`, `link_status`, `status`, `from`, `to`, `search`, `sort`.
+
+### 13.2 Đối soát sau khi đóng Maintenance Window (`ReconcileClosedWindowUseCase`)
+
+Khi một `MaintenanceWindow` kết thúc (`COMPLETED` do hết hạn hoặc `/end-early`, hoặc `CANCELLED` khi đang `ACTIVE`), module `scheduling` gọi `MonitoringWindowReconciliationPort.reconcileClosedWindow(...)` để xử lý các alert **vẫn còn `status === 'firing'`** đang gắn `suppressed_by_window_id` của cửa sổ đó:
+
+```mermaid
+flowchart TD
+    W["Maintenance Window kết thúc<br/>(COMPLETED / end-early / CANCELLED khi ACTIVE)"] --> Q["Tìm các Alert đang firing<br/>có suppressed_by_window_id = windowId"]
+    Q --> CHK{"Kiểm tra trạng thái hiện tại<br/>của Asset liên kết"}
+    CHK -->|Asset đang MAINTENANCE| KEEP_M["Giữ ASSET_MAINTENANCE<br/>(retained_asset_maintenance_count)"]
+    CHK -->|Còn ACTIVE Window khác che phủ| REANCHOR["Chuyển sang windowId mới<br/>(reanchored_window_count)"]
+    CHK -->|Không còn che phủ| RELEASE["Đặt suppression_state = NONE<br/>suppressed_by_window_id = null"]
+    RELEASE --> CORR["Đưa vào IncidentAlertCorrelatorPort<br/>(correlated_count -> tạo/gắn Incident)"]
+    KEEP_M --> AUD["Ghi AuditFactV2: monitoring.window.reconciled"]
+    REANCHOR --> AUD
+    CORR --> AUD
+```
+
+Cơ chế này bảo đảm nguyên tắc: nếu sự cố phát sinh **trong** thời gian bảo trì nhưng **không tự khỏi** sau khi bảo trì kết thúc (alert vẫn đang `firing`), hệ thống sẽ tự động đưa alert đó trở lại pipeline Incident để Operator xử lý, đồng thời ghi nhận đầy đủ số liệu (`evaluated_count`, `correlated_count`, `reanchored_window_count`, `retained_asset_maintenance_count`) vào Audit.
+
+---
+
+## 14. Bổ sung triển khai thực tế: Quản lý Grafana Simple Alert Rules
+
+> **Đối chiếu mã nguồn:** `core-backend/src/modules/monitoring/presentation/monitoring-alert-rules.controller.ts`, `domain/alert-rule.ts`, `application/alert-rules.use-cases.ts`, `infrastructure/http/http-grafana-alert-rules.adapter.ts`
+
+Để đáp ứng Rule **F3-BR-03** (Grafana Alerting làm chủ việc đánh giá rule, Core không xây dựng rule engine cạnh tranh nhưng cho phép Operator/Admin quản trị thuận tiện các tham số ngưỡng thông dụng), Core API cung cấp nhóm endpoint `/api/v1/monitoring/alert-rules` giao tiếp trực tiếp với Grafana Provisioning API (`/api/v1/provisioning/alert-rules`, kèm header `X-Disable-Provenance: true`).
+
+### 14.1 Danh sách Endpoint & Quyền truy cập
+
+| Method & Endpoint | Quyền bắt buộc | Chức năng nghiệp vụ |
+| --- | --- | --- |
+| `GET /api/v1/monitoring/alert-rules` | `monitoring:read` | Liệt kê live Grafana alert rules dạng đơn giản hóa; hỗ trợ lọc `state` (`ACTIVE` \| `PAUSED`), `severity` (`critical` \| `high` \| `medium` \| `low` \| `info`), `search`, cursor pagination. |
+| `GET /api/v1/monitoring/alert-rules/:rule_uid` | `monitoring:read` | Xem chi tiết rule gồm `editability`, `threshold`, `for_duration`, `no_data_state`, `exec_err_state`, `query_summary` và `grafana_url`. |
+| `PATCH /api/v1/monitoring/alert-rules/:rule_uid` | `monitoring:manage` | Cập nhật các trường đơn giản: `title`, `summary`, `for_duration` (`<n>(s\|m\|h\|d)`), `severity`, `state` (`ACTIVE` \| `PAUSED`), `threshold` (`{ operator: 'gt'\|'lt'\|'gte'\|'lte', value }`). |
+| `POST /api/v1/monitoring/alert-rules/:rule_uid/pause` | `monitoring:manage` | Tạm dừng đánh giá rule (`state = 'PAUSED'`) và ghi audit `monitoring.alert_rule.paused`. |
+| `POST /api/v1/monitoring/alert-rules/:rule_uid/resume` | `monitoring:manage` | Kích hoạt lại rule (`state = 'ACTIVE'`) và ghi audit `monitoring.alert_rule.resumed`. |
+
+### 14.2 Ranh giới `FULL_SIMPLE` vs `METADATA_ONLY`
+
+Khi chuẩn hóa rule từ Grafana (`normalizeGrafanaRule`), Core tự động phân loại khả năng chỉnh sửa (`editability`) dựa trên cấu trúc `data[]` của rule:
+
+- **`FULL_SIMPLE`:** Rule có **đúng 1** node `model.type === 'threshold'`, trong đó có **đúng 1** condition với `evaluator.type` thuộc `gt | lt | gte | lte` và `evaluator.params` chứa **đúng 1** giá trị số hữu hạn.
+  - Người có quyền `monitoring:manage` (mặc định là `IT_ADMIN`) có thể chỉnh sửa trực tiếp `threshold` (`operator`, `value`), `for_duration`, `severity`, `state`, `title`, `summary` qua Core API (`PATCH /api/v1/monitoring/alert-rules/:rule_uid`).
+- **`METADATA_ONLY`:** Rule sử dụng biểu thức truy vấn phức tạp, nhiều threshold node, nhiều điều kiện kết hợp hoặc toán tử ngoài `{gt, lt, gte, lte}`.
+  - Core API **chỉ** cho phép chỉnh sửa metadata (`title`, `summary`, `for_duration`, `severity`, `state`) và thao tác `pause`/`resume`.
+  - Nếu client gửi kèm trường `threshold` vào `PATCH` cho rule `METADATA_ONLY`, Core API **từ chối** với HTTP `422 Unprocessable Entity` (`AlertRuleThresholdNotEditableError`) và trả về trường `grafana_url` trỏ thẳng tới `/alerting/grafana/<rule_uid>/view` để kỹ sư mở Grafana UI chỉnh query/condition phức tạp một cách an toàn.
+
+Mọi thay đổi thành công qua Core API đều ghi nhận `AuditFactV2` (`monitoring.alert_rule.updated`, `monitoring.alert_rule.paused`, `monitoring.alert_rule.resumed`) với đầy đủ diff `before`/`after`.

@@ -1,0 +1,886 @@
+openapi: 3.1.2
+info:
+  title: AR-IMMS Read-Only AI Runtime Internal HTTP API
+  version: 0.2.0
+  description: |
+    Internal HTTP contract exposed by the AR-IMMS Read-Only AI Runtime
+    (`ar-imms-data-platform/src/ai_runtime`, default port `:8090`).
+
+    Verified directly against:
+    - `ar-imms-data-platform/src/ai_runtime/app.py`
+    - `ar-imms-data-platform/src/ai_runtime/scheduling/router.py`
+    - `ar-imms-data-platform/src/contracts/v1/investigation.py`
+    - `ar-imms-data-platform/src/contracts/v1/scheduling.py`
+
+    Boundary & Authentication invariants:
+    - Read-only AI boundary: strictly free of `storage.store` / write access.
+    - Dispatch auth is fail-closed via bearer tokens:
+      - `/v1/investigations` verifies `SRE_AGENT_DISPATCH_TOKEN`.
+      - `/v1/scheduling/propose` and `/v1/scheduling/scan` verify the first
+        non-empty secret among `SCHEDULING_AGENT_DISPATCH_TOKEN`,
+        `SCHEDULING_AGENT_TOKEN`, or `SRE_AGENT_DISPATCH_TOKEN`.
+      - Missing token config returns `503` unless
+        `SRE_AGENT_ALLOW_UNAUTHENTICATED_DEV=true` (local dev only).
+    - Async vs Sync execution:
+      - When `callback_url` (or `CORE_CALLBACK_BASE_URL` for investigations) is
+        resolved and `sync=false` (default), endpoints enqueue background work
+        and return `202 Accepted`.
+      - When `sync=true` (or no callback URL is configured), endpoints execute
+        synchronously and return `200 OK` (while still delivering callbacks if a
+        callback URL is present).
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+
+servers:
+  - url: http://ai-runtime:8090
+    description: Internal AI Runtime Service
+
+tags:
+  - name: Health
+    description: Liveness probe for the AI Runtime FastAPI service.
+  - name: Investigations
+    description: Read-only AI SRE incident investigation dispatch.
+  - name: Scheduling
+    description: Proposal-only Scheduling Agent on-demand and proactive scan endpoints.
+
+paths:
+  /healthz:
+    get:
+      operationId: getAiRuntimeHealth
+      summary: Liveness check for AI Runtime
+      tags: [Health]
+      security: []
+      responses:
+        '200':
+          description: AI Runtime process is live.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthzResponse'
+
+  /v1/investigations:
+    post:
+      operationId: dispatchInvestigation
+      summary: Run or enqueue a read-only AI SRE incident investigation
+      description: |
+        Authenticates via `SRE_AGENT_DISPATCH_TOKEN`.
+        When a callback URL is resolved (`callback_url` or
+        `CORE_CALLBACK_BASE_URL` + `investigation_id`) and `sync=false`,
+        returns `202 Accepted` and posts the translated investigation report to
+        Core's `/api/v1/incidents/{incident_id}/investigations` endpoint.
+        When `sync=true` or no callback URL is resolved, executes
+        synchronously and returns `200 OK` with `IncidentBriefV1`.
+      tags: [Investigations]
+      security:
+        - InvestigationDispatchToken: []
+      parameters:
+        - name: sync
+          in: query
+          required: false
+          description: Force synchronous execution and return `IncidentBriefV1` in the `200` response.
+          schema:
+            type: boolean
+            default: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvestigationRequestV1'
+      responses:
+        '200':
+          description: Synchronous `IncidentBriefV1` result (`sync=true` or no callback URL configured).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IncidentBriefV1'
+        '202':
+          description: Investigation accepted for asynchronous background execution and callback delivery.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvestigationAcceptedResponse'
+        '401':
+          $ref: '#/components/responses/HttpError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/HttpError'
+
+  /v1/scheduling/propose:
+    post:
+      operationId: proposeSchedule
+      summary: Generate or enqueue an on-demand or PM-conflict schedule proposal
+      description: |
+        Authenticates via `SCHEDULING_AGENT_DISPATCH_TOKEN` (falling back to
+        `SCHEDULING_AGENT_TOKEN` or `SRE_AGENT_DISPATCH_TOKEN`).
+        When `callback_url` is set and `sync=false`, returns `202 Accepted`
+        with `SchedulingAcceptedResponseV1` and posts `SchedulingProposalCallbackV1`
+        asynchronously. When `sync=true` or `callback_url` is absent, executes
+        synchronously and returns `200 OK` with `SchedulingProposalCallbackV1`.
+      tags: [Scheduling]
+      security:
+        - SchedulingDispatchToken: []
+      parameters:
+        - name: sync
+          in: query
+          required: false
+          description: Force synchronous execution and return `SchedulingProposalCallbackV1` in the `200` response.
+          schema:
+            type: boolean
+            default: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SchedulingProposalRequestV1'
+      responses:
+        '200':
+          description: Synchronous `SchedulingProposalCallbackV1` result (`sync=true` or no `callback_url`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchedulingProposalCallbackV1'
+        '202':
+          description: Proposal request accepted for asynchronous background execution and callback delivery.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchedulingAcceptedResponseV1'
+        '401':
+          $ref: '#/components/responses/HttpError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/HttpError'
+
+  /v1/scheduling/scan:
+    post:
+      operationId: scanSchedules
+      summary: Run or enqueue a proactive scheduling scan
+      description: |
+        Authenticates via `SCHEDULING_AGENT_DISPATCH_TOKEN` (falling back to
+        `SCHEDULING_AGENT_TOKEN` or `SRE_AGENT_DISPATCH_TOKEN`).
+        When `callback_url` is set and `sync=false`, returns `202 Accepted`
+        with `SchedulingAcceptedResponseV1` and posts each generated
+        `SchedulingProposalCallbackV1` asynchronously. When `sync=true` or
+        `callback_url` is absent, returns `200 OK` with
+        `SchedulingScanSyncResponseV1`.
+      tags: [Scheduling]
+      security:
+        - SchedulingDispatchToken: []
+      parameters:
+        - name: sync
+          in: query
+          required: false
+          description: Force synchronous execution and return `SchedulingScanSyncResponseV1` in the `200` response.
+          schema:
+            type: boolean
+            default: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SchedulingScanRequestV1'
+      responses:
+        '200':
+          description: Synchronous `SchedulingScanSyncResponseV1` result (`sync=true` or no `callback_url`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchedulingScanSyncResponseV1'
+        '202':
+          description: Proactive scan accepted for asynchronous background execution and callback delivery.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchedulingAcceptedResponseV1'
+        '401':
+          $ref: '#/components/responses/HttpError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/HttpError'
+
+components:
+  securitySchemes:
+    InvestigationDispatchToken:
+      type: http
+      scheme: bearer
+      description: Static bearer token matching `SRE_AGENT_DISPATCH_TOKEN`.
+    SchedulingDispatchToken:
+      type: http
+      scheme: bearer
+      description: Static bearer token matching `SCHEDULING_AGENT_DISPATCH_TOKEN`, `SCHEDULING_AGENT_TOKEN`, or `SRE_AGENT_DISPATCH_TOKEN`.
+
+  responses:
+    HttpError:
+      description: FastAPI HTTP error response (`401` unauthorized or `503` unconfigured fail-closed auth).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/HttpErrorDetail'
+    ValidationError:
+      description: FastAPI / Pydantic request validation error (`422`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/HttpValidationError'
+
+  schemas:
+    HealthzResponse:
+      type: object
+      additionalProperties: false
+      required: [status, service]
+      properties:
+        status: { type: string, const: ok }
+        service: { type: string, const: ai-runtime }
+
+    HttpErrorDetail:
+      type: object
+      additionalProperties: false
+      required: [detail]
+      properties:
+        detail: { type: string }
+
+    ValidationErrorItem:
+      type: object
+      additionalProperties: false
+      required: [loc, msg, type]
+      properties:
+        loc:
+          type: array
+          items:
+            oneOf:
+              - type: string
+              - type: integer
+        msg: { type: string }
+        type: { type: string }
+
+    HttpValidationError:
+      type: object
+      additionalProperties: false
+      required: [detail]
+      properties:
+        detail:
+          type: array
+          items: { $ref: '#/components/schemas/ValidationErrorItem' }
+
+    InvestigationAcceptedResponse:
+      type: object
+      additionalProperties: false
+      required: [accepted, incident_id, investigation_id]
+      properties:
+        accepted: { type: boolean, const: true }
+        incident_id: { type: string }
+        investigation_id: { type: [string, 'null'] }
+
+    EvidenceSource:
+      type: string
+      enum: [prometheus, loki, tempo, qdrant, r2, snapshot]
+
+    EvidenceRef:
+      type: object
+      additionalProperties: false
+      required: [source, query_ref]
+      properties:
+        source: { $ref: '#/components/schemas/EvidenceSource' }
+        query_ref: { type: string, minLength: 1 }
+        window_start_ms: { type: [integer, 'null'], minimum: 0 }
+        window_end_ms: { type: [integer, 'null'], minimum: 0 }
+        sha256: { type: [string, 'null'] }
+
+    InvestigationWindow:
+      type: object
+      additionalProperties: false
+      required: [start, end]
+      properties:
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+
+    InvestigationTelemetryHints:
+      type: object
+      additionalProperties: false
+      properties:
+        node_id: { type: string }
+        service_name: { type: string }
+        host_name: { type: string }
+        container_name: { type: string }
+
+    InvestigationContextAsset:
+      type: object
+      additionalProperties: false
+      required: [asset_ref, type_code, name]
+      properties:
+        asset_ref: { type: string, minLength: 1 }
+        asset_id: { type: string }
+        type_code: { type: [string, 'null'] }
+        name: { type: string }
+        telemetry: { $ref: '#/components/schemas/InvestigationTelemetryHints' }
+
+    InvestigationContextEdge:
+      type: object
+      additionalProperties: false
+      required: [edge_id, src_asset_ref, dst_asset_ref, kind]
+      properties:
+        edge_id: { type: string }
+        src_asset_ref: { type: string }
+        dst_asset_ref: { type: string }
+        kind: { type: string }
+
+    InvestigationContextAlert:
+      type: object
+      additionalProperties: false
+      required:
+        - alert_id
+        - fingerprint
+        - rule_uid
+        - signal_class
+        - asset_ref
+        - link_status
+        - severity
+        - status
+        - starts_at
+        - last_seen_at
+        - labels
+      properties:
+        alert_id: { type: string }
+        fingerprint: { type: string }
+        rule_uid: { type: string }
+        signal_class: { type: string }
+        asset_ref: { type: [string, 'null'] }
+        link_status: { type: string }
+        severity: { type: string }
+        status: { type: string }
+        starts_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        labels:
+          type: object
+          additionalProperties: { type: string }
+
+    InvestigationTopologyMeta:
+      type: object
+      additionalProperties: false
+      properties:
+        graph_version: { type: [string, 'null'] }
+
+    InvestigationMaintenanceWindowHint:
+      type: object
+      additionalProperties: false
+      required: [window_id, starts_at_utc, ends_at_utc]
+      properties:
+        window_id: { type: string }
+        starts_at_utc: { type: string, format: date-time }
+        ends_at_utc: { type: string, format: date-time }
+        status: { type: string }
+
+    InvestigationRequestV1:
+      type: object
+      description: |
+        `InvestigationRequestV1` dispatched from `core-backend` to
+        `/v1/investigations`. Accepts `schema_version` (or alias `schema`,
+        default `'1.0'`), tolerant of additive fields (`extra='ignore'` in
+        Pydantic `BaseModel`).
+      required: [incident_id]
+      properties:
+        schema_version: { type: string, default: '1.0' }
+        ext:
+          type: object
+          additionalProperties: { type: string }
+          description: Forward-compatible typed extension attributes.
+        incident_id: { type: string, minLength: 1 }
+        investigation_id: { type: [string, 'null'] }
+        asset_ref: { type: [string, 'null'] }
+        root_asset_ref: { type: [string, 'null'] }
+        asset_refs:
+          type: array
+          items: { type: string }
+        blast_radius_asset_refs:
+          type: array
+          items: { type: string }
+        graph_version: { type: [string, 'null'] }
+        status: { type: [string, 'null'] }
+        window:
+          oneOf:
+            - $ref: '#/components/schemas/InvestigationWindow'
+            - type: 'null'
+        severity: { type: string, default: warning }
+        triggered_at: { type: [string, 'null'], format: date-time }
+        lookback_minutes: { type: integer, minimum: 1, maximum: 1440, default: 60 }
+        title: { type: [string, 'null'] }
+        summary: { type: [string, 'null'] }
+        alerts:
+          type: array
+          items: { $ref: '#/components/schemas/InvestigationContextAlert' }
+        topology: { $ref: '#/components/schemas/InvestigationTopologyMeta' }
+        assets:
+          type: array
+          items: { $ref: '#/components/schemas/InvestigationContextAsset' }
+        edges:
+          type: array
+          items: { $ref: '#/components/schemas/InvestigationContextEdge' }
+        maintenance_windows:
+          type: array
+          items: { $ref: '#/components/schemas/InvestigationMaintenanceWindowHint' }
+        callback_url: { type: [string, 'null'], format: uri }
+
+    AnomalyFindingV1:
+      type: object
+      additionalProperties: false
+      required: [asset_ref, signal_type, signal_name, onset_at, score, deviation]
+      properties:
+        schema_version: { type: string, default: '1.0' }
+        ext:
+          type: object
+          additionalProperties: { type: string }
+        asset_ref: { type: string, minLength: 1 }
+        signal_type:
+          type: string
+          enum: [metric, log, trace, event]
+        signal_name: { type: string, minLength: 1 }
+        onset_at: { type: string, format: date-time }
+        score: { type: number, minimum: 0.0, maximum: 1.0 }
+        causal_z: { type: [number, 'null'] }
+        deviation: { type: string }
+        observed:
+          oneOf:
+            - type: number
+            - type: string
+            - type: 'null'
+        baseline:
+          oneOf:
+            - type: number
+            - type: string
+            - type: 'null'
+        suppressed: { type: [string, 'null'] }
+        evidence:
+          oneOf:
+            - $ref: '#/components/schemas/EvidenceRef'
+            - type: 'null'
+
+    InvestigationHypothesisV1:
+      type: object
+      additionalProperties: false
+      required: [root_asset_ref, confidence, summary]
+      properties:
+        root_asset_ref: { type: string }
+        confidence: { type: number, minimum: 0.0, maximum: 1.0 }
+        summary: { type: string }
+        evidence_refs:
+          type: array
+          items: { type: string }
+
+    InvestigationCitationV1:
+      type: object
+      additionalProperties: false
+      required: [doc_id]
+      properties:
+        doc_id: { type: string }
+        title: { type: [string, 'null'] }
+        source_uri: { type: [string, 'null'] }
+        score: { type: [number, 'null'] }
+
+    IncidentBriefV1:
+      type: object
+      additionalProperties: false
+      required:
+        - schema_version
+        - incident_id
+        - snapshot_id
+        - status
+        - rag_abstained
+        - summary
+        - hypotheses
+        - timeline
+        - checklist
+        - citations
+        - evidence_refs
+        - missing_data
+        - worklog_draft
+      properties:
+        schema_version: { type: string, default: '1.0' }
+        ext:
+          type: object
+          additionalProperties: { type: string }
+        incident_id: { type: string, minLength: 1 }
+        snapshot_id: { type: string, minLength: 1 }
+        status:
+          type: string
+          enum: [ok, degraded, abstain]
+        rag_abstained: { type: boolean, default: false }
+        abstain_reason: { type: [string, 'null'] }
+        summary: { type: string, minLength: 1 }
+        hypotheses:
+          type: array
+          items: { $ref: '#/components/schemas/InvestigationHypothesisV1' }
+        timeline:
+          type: array
+          items: { $ref: '#/components/schemas/AnomalyFindingV1' }
+        checklist:
+          type: array
+          items: { type: string }
+        citations:
+          type: array
+          items: { $ref: '#/components/schemas/InvestigationCitationV1' }
+        evidence_refs:
+          type: array
+          items: { $ref: '#/components/schemas/EvidenceRef' }
+        missing_data:
+          type: array
+          items: { type: string }
+        worklog_draft: { type: string, default: '' }
+        release_id: { type: [string, 'null'] }
+
+    ProposalTriggerSource:
+      type: string
+      enum: [ON_DEMAND, PROACTIVE_SCAN, PM_CONFLICT]
+
+    ProposalUrgency:
+      type: string
+      enum: [ROUTINE, URGENT]
+
+    ProposalCallbackMode:
+      type: string
+      enum: [UPDATE_EXISTING, CREATE_FROM_SCAN]
+
+    ProposalCallbackStatus:
+      type: string
+      enum: [PROPOSED, ABSTAINED, FAILED]
+
+    SynthesisMode:
+      type: string
+      enum: [LLM_RAG, DETERMINISTIC_FALLBACK, ABSTAINED]
+
+    FallbackReasonCode:
+      type: string
+      enum: [LLM_NOT_CONFIGURED, LLM_UNAVAILABLE, LLM_INVALID_OUTPUT]
+
+    GuardrailFindingCode:
+      type: string
+      enum:
+        - CHANGE_FREEZE_OVERLAP
+        - REDUNDANCY_N_PLUS_1_LOSS
+        - DIRECT_SCOPE_OVERLAP
+        - BLAST_RADIUS_OVERLAP
+        - RACK_CONCURRENCY_EXCEEDED
+        - OUTSIDE_PREFERRED_HOURS
+
+    GuardrailSeverity:
+      type: string
+      enum: [HARD_BLOCK, SOFT_WARNING]
+
+    AlertSeverity:
+      type: string
+      enum: [CRITICAL, HIGH, MEDIUM, LOW]
+
+    GraphEdgeKind:
+      type: string
+      enum: [contains, runs_on, depends_on, powered_by, cooled_by]
+
+    WindowStatusFilter:
+      type: string
+      enum: [SCHEDULED, ACTIVE]
+
+    SchedulingDispatchGraphNodeV1:
+      type: object
+      required: [ref, kind, name]
+      properties:
+        ref: { type: string, minLength: 1 }
+        kind: { type: string, minLength: 1 }
+        name: { type: string, minLength: 1 }
+        status: { type: [string, 'null'], default: ACTIVE }
+        asset_type: { type: [string, 'null'] }
+
+    SchedulingDispatchGraphEdgeV1:
+      type: object
+      required: [src_ref, dst_ref, kind]
+      properties:
+        src_ref: { type: string, minLength: 1 }
+        dst_ref: { type: string, minLength: 1 }
+        kind: { $ref: '#/components/schemas/GraphEdgeKind' }
+
+    SchedulingDispatchGraphSnapshotV1:
+      type: object
+      required: [graph_version]
+      properties:
+        graph_version: { type: string, minLength: 1 }
+        nodes:
+          type: array
+          items: { $ref: '#/components/schemas/SchedulingDispatchGraphNodeV1' }
+        edges:
+          type: array
+          items: { $ref: '#/components/schemas/SchedulingDispatchGraphEdgeV1' }
+
+    PreferredHourWindowV1:
+      type: object
+      required: [day_of_week, start_hhmm, end_hhmm]
+      properties:
+        day_of_week: { type: integer, minimum: 0, maximum: 6 }
+        start_hhmm: { type: string, pattern: '^([01]\d|2[0-3]):[0-5]\d$' }
+        end_hhmm: { type: string, pattern: '^([01]\d|2[0-3]):[0-5]\d$' }
+
+    SchedulingDispatchPolicyV1:
+      type: object
+      properties:
+        preferred_hours:
+          type: array
+          items: { $ref: '#/components/schemas/PreferredHourWindowV1' }
+        max_concurrent_windows_per_rack: { type: integer, minimum: 1, default: 2 }
+
+    SchedulingDispatchFreezeV1:
+      type: object
+      required: [freeze_id, starts_at_utc, ends_at_utc]
+      properties:
+        freeze_id: { type: string, minLength: 1 }
+        resolved_asset_refs:
+          type: array
+          items: { type: string }
+        starts_at_utc: { type: string, format: date-time }
+        ends_at_utc: { type: string, format: date-time }
+
+    SchedulingDispatchWindowV1:
+      type: object
+      required: [window_id, starts_at_utc, ends_at_utc, status]
+      properties:
+        window_id: { type: string, minLength: 1 }
+        resolved_asset_refs:
+          type: array
+          items: { type: string }
+        starts_at_utc: { type: string, format: date-time }
+        ends_at_utc: { type: string, format: date-time }
+        status: { $ref: '#/components/schemas/WindowStatusFilter' }
+
+    SchedulingProposalRequestV1:
+      type: object
+      description: Tolerant inbound consumer (`extra='ignore'`) dispatched by `core-backend`.
+      required:
+        - event_time_utc
+        - request_id
+        - proposal_id
+        - trigger_source
+        - urgency
+        - target_asset_refs
+        - duration_minutes
+        - search_from_utc
+        - search_to_utc
+        - policy
+        - graph_snapshot
+      properties:
+        schema_version: { type: string, const: '1.0', default: '1.0' }
+        event_time_utc: { type: string, format: date-time }
+        request_id: { type: string, minLength: 1 }
+        trace_id: { type: [string, 'null'] }
+        callback_url: { type: [string, 'null'], format: uri }
+        dc_timezone: { type: string, minLength: 1, default: Asia/Ho_Chi_Minh }
+        proposal_id: { type: string, pattern: '^prp-[A-Za-z0-9_-]+$', maxLength: 128 }
+        trigger_source: { $ref: '#/components/schemas/ProposalTriggerSource' }
+        urgency: { $ref: '#/components/schemas/ProposalUrgency' }
+        target_asset_refs:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string }
+        duration_minutes: { type: integer, minimum: 5, maximum: 1440 }
+        search_from_utc: { type: string, format: date-time }
+        search_to_utc: { type: string, format: date-time }
+        policy: { $ref: '#/components/schemas/SchedulingDispatchPolicyV1' }
+        graph_snapshot: { $ref: '#/components/schemas/SchedulingDispatchGraphSnapshotV1' }
+        active_change_freezes:
+          type: array
+          items: { $ref: '#/components/schemas/SchedulingDispatchFreezeV1' }
+        existing_windows:
+          type: array
+          items: { $ref: '#/components/schemas/SchedulingDispatchWindowV1' }
+        incident_id: { type: [string, 'null'] }
+        ticket_id: { type: [integer, 'null'] }
+        pm_occurrence_id: { type: [string, 'null'] }
+
+    SchedulingScanRecurringAlertV1:
+      type: object
+      required: [alert_id, rule_uid, severity, occurrence_count, last_seen_at_utc]
+      properties:
+        alert_id: { type: string, minLength: 1 }
+        asset_ref: { type: [string, 'null'] }
+        rack_id: { type: [string, 'null'] }
+        room_id: { type: [string, 'null'] }
+        rule_uid: { type: string, minLength: 1 }
+        severity: { $ref: '#/components/schemas/AlertSeverity' }
+        occurrence_count: { type: integer, minimum: 1 }
+        last_seen_at_utc: { type: string, format: date-time }
+
+    SchedulingScanUpcomingOccurrenceV1:
+      type: object
+      required: [occurrence_id, schedule_id, title, scheduled_start_at_utc, scheduled_end_at_utc]
+      properties:
+        occurrence_id: { type: string, minLength: 1 }
+        schedule_id: { type: string, minLength: 1 }
+        title: { type: string, minLength: 1 }
+        resolved_asset_refs:
+          type: array
+          items: { type: string }
+        scheduled_start_at_utc: { type: string, format: date-time }
+        scheduled_end_at_utc: { type: string, format: date-time }
+        status: { type: [string, 'null'], default: ACTIVE }
+
+    SchedulingScanRequestV1:
+      type: object
+      description: Tolerant inbound consumer (`extra='ignore'`) dispatched by `core-backend`.
+      required:
+        - event_time_utc
+        - request_id
+        - scan_id
+        - lookback_days
+        - horizon_days
+        - search_from_utc
+        - search_to_utc
+        - policy
+        - graph_snapshot
+      properties:
+        schema_version: { type: string, const: '1.0', default: '1.0' }
+        event_time_utc: { type: string, format: date-time }
+        request_id: { type: string, minLength: 1 }
+        trace_id: { type: [string, 'null'] }
+        callback_url: { type: [string, 'null'], format: uri }
+        dc_timezone: { type: string, minLength: 1, default: Asia/Ho_Chi_Minh }
+        scan_id: { type: string, minLength: 1, maxLength: 128 }
+        lookback_days: { type: integer, minimum: 1, maximum: 90 }
+        horizon_days: { type: integer, minimum: 1, maximum: 30 }
+        search_from_utc: { type: string, format: date-time }
+        search_to_utc: { type: string, format: date-time }
+        policy: { $ref: '#/components/schemas/SchedulingDispatchPolicyV1' }
+        graph_snapshot: { $ref: '#/components/schemas/SchedulingDispatchGraphSnapshotV1' }
+        active_change_freezes:
+          type: array
+          items: { $ref: '#/components/schemas/SchedulingDispatchFreezeV1' }
+        existing_windows:
+          type: array
+          items: { $ref: '#/components/schemas/SchedulingDispatchWindowV1' }
+        recurring_alerts:
+          type: array
+          items: { $ref: '#/components/schemas/SchedulingScanRecurringAlertV1' }
+        upcoming_occurrences:
+          type: array
+          items: { $ref: '#/components/schemas/SchedulingScanUpcomingOccurrenceV1' }
+
+    GuardrailFindingV1:
+      type: object
+      additionalProperties: false
+      required: [code, severity, message]
+      properties:
+        code: { $ref: '#/components/schemas/GuardrailFindingCode' }
+        severity: { $ref: '#/components/schemas/GuardrailSeverity' }
+        message: { type: string, minLength: 1 }
+        downstream_asset_ref: { type: [string, 'null'] }
+        conflicting_ids:
+          type: array
+          items: { type: string }
+        affected_asset_refs:
+          type: array
+          items: { type: string }
+
+    CandidateSlotV1:
+      type: object
+      additionalProperties: false
+      required: [slot_index, starts_at_utc, ends_at_utc, score, blast_radius_count]
+      properties:
+        slot_index: { type: integer, minimum: 0, maximum: 2 }
+        starts_at_utc: { type: string, format: date-time }
+        ends_at_utc: { type: string, format: date-time }
+        score: { type: number }
+        blast_radius_count: { type: integer, minimum: 0 }
+        soft_warnings:
+          type: array
+          items: { $ref: '#/components/schemas/GuardrailFindingV1' }
+        batch_consolidated_ids:
+          type: array
+          items: { type: string }
+
+    ChecklistDraftItemV1:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        step_id: { type: [string, 'null'] }
+        title: { type: string, minLength: 1, maxLength: 500 }
+        runbook_ref: { type: [string, 'null'], maxLength: 512 }
+
+    ProposalCitationV1:
+      type: object
+      additionalProperties: false
+      required: [source_id, title]
+      properties:
+        source_id: { type: string, minLength: 1 }
+        title: { type: string, minLength: 1 }
+        excerpt: { type: [string, 'null'] }
+
+    SchedulingProposalCallbackV1:
+      type: object
+      additionalProperties: false
+      required:
+        - schema_version
+        - callback_mode
+        - proposal_id
+        - event_time_utc
+        - ingested_time_utc
+        - status
+        - synthesis_mode
+      properties:
+        schema_version: { type: string, const: '1.0' }
+        callback_mode: { $ref: '#/components/schemas/ProposalCallbackMode' }
+        proposal_id: { type: string, pattern: '^prp-[A-Za-z0-9_-]+$', maxLength: 128 }
+        scan_id: { type: [string, 'null'], maxLength: 128 }
+        trigger_source:
+          oneOf:
+            - $ref: '#/components/schemas/ProposalTriggerSource'
+            - type: 'null'
+        urgency:
+          oneOf:
+            - $ref: '#/components/schemas/ProposalUrgency'
+            - type: 'null'
+        target_asset_refs:
+          oneOf:
+            - type: array
+              items: { type: string }
+            - type: 'null'
+        event_time_utc: { type: string, format: date-time }
+        ingested_time_utc: { type: string, format: date-time }
+        status: { $ref: '#/components/schemas/ProposalCallbackStatus' }
+        synthesis_mode: { $ref: '#/components/schemas/SynthesisMode' }
+        fallback_reason_code:
+          oneOf:
+            - $ref: '#/components/schemas/FallbackReasonCode'
+            - type: 'null'
+        candidate_slots:
+          type: array
+          maxItems: 3
+          items: { $ref: '#/components/schemas/CandidateSlotV1' }
+        rationale: { type: [string, 'null'], maxLength: 4000 }
+        checklist_draft:
+          type: array
+          items: { $ref: '#/components/schemas/ChecklistDraftItemV1' }
+        citations:
+          type: array
+          items: { $ref: '#/components/schemas/ProposalCitationV1' }
+        abstain_reason: { type: [string, 'null'], maxLength: 2000 }
+
+    SchedulingAcceptedResponseV1:
+      type: object
+      additionalProperties: false
+      required: [schema_version, accepted]
+      properties:
+        schema_version: { type: string, const: '1.0' }
+        accepted: { type: boolean, const: true }
+        proposal_id: { type: [string, 'null'] }
+        scan_id: { type: [string, 'null'] }
+
+    SchedulingScanSyncResponseV1:
+      type: object
+      additionalProperties: false
+      required: [schema_version, scan_id, proposals]
+      properties:
+        schema_version: { type: string, const: '1.0' }
+        scan_id: { type: string, minLength: 1, maxLength: 128 }
+        proposals:
+          type: array
+          items: { $ref: '#/components/schemas/SchedulingProposalCallbackV1' }

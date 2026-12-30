@@ -1,0 +1,1674 @@
+openapi: 3.1.2
+info:
+  title: AR-IMMS Scheduling & Proposal Agent API
+  version: 1.0.0
+  description: |
+    Public REST API for Scheduled Maintenance Windows, Recurring Preventive
+    Maintenance (PM Schedules), Change Freezes, Single-DC Scheduling Policy,
+    and the Proposal-Only Scheduling Agent.
+
+    Design invariants:
+    - Single-DC operation: recurring RRULE schedules evaluate in the configured
+      DC timezone (`SCHEDULING_DC_TIMEZONE`, default `Asia/Ho_Chi_Minh`, fixed
+      UTC+7). All persisted and wire timestamps are UTC (`ISO-8601 Z`).
+    - Explicit semantics: no boolean traps for extensible lifecycle/policy
+      states (`guardrail_decision`, `window_policy`, `asset_lock_policy`,
+      `synthesis_mode`, `proactive_scan_mode`, `override`).
+    - Maintenance Windows control time-bounded alert suppression
+      (`SCHEDULED_WINDOW`) and never mutate `Asset.lifecycle_state`.
+    - Scheduling Agent is 100% proposal-only (`PROPOSED` / `ABSTAINED`) and
+      requires human approval before creating Windows, Activities, or Tickets.
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+
+servers:
+  - url: https://api.ar-imms.local
+    description: AR-IMMS Core API
+
+paths:
+  /api/v1/scheduling/policy:
+    get:
+      operationId: getSchedulingPolicy
+      summary: Get singleton Single-DC Scheduling Policy
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+      responses:
+        '200':
+          description: Current Single-DC Scheduling Policy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchedulingPolicySingleResponse'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+    put:
+      operationId: updateSchedulingPolicy
+      summary: Update singleton Single-DC Scheduling Policy
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSchedulingPolicyRequest'
+      responses:
+        '200':
+          description: Updated Single-DC Scheduling Policy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchedulingPolicySingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/scheduling/change-freezes:
+    get:
+      operationId: listChangeFreezes
+      summary: List Change Freezes
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/Cursor'
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/PageSize'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ChangeFreezeStatus'
+        - name: from_utc
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: to_utc
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Cursor-paginated list of Change Freezes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeFreezeListResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+    post:
+      operationId: createChangeFreeze
+      summary: Create a Change Freeze window
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateChangeFreezeRequest'
+      responses:
+        '201':
+          description: Change Freeze created (`ACTIVE`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeFreezeSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/scheduling/change-freezes/{freeze_id}:
+    get:
+      operationId: getChangeFreeze
+      summary: Get a single Change Freeze by ID
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/FreezeIdPath'
+      responses:
+        '200':
+          description: Change Freeze detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeFreezeSingleResponse'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/scheduling/change-freezes/{freeze_id}/cancel:
+    post:
+      operationId: cancelChangeFreeze
+      summary: Cancel an active Change Freeze
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/FreezeIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonRequest'
+      responses:
+        '200':
+          description: Change Freeze cancelled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeFreezeSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/scheduling/windows:
+    get:
+      operationId: listMaintenanceWindows
+      summary: List Scheduled Maintenance Windows
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/Cursor'
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/PageSize'
+        - name: site_id
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: room_id
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: rack_id
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: asset_id
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/MaintenanceWindowStatus'
+        - name: from_utc
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: to_utc
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Cursor-paginated list of Maintenance Windows.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceWindowListResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+    post:
+      operationId: createMaintenanceWindow
+      summary: Create a Scheduled Maintenance Window (`SCHEDULED`)
+      description: |
+        Evaluates Change Freeze overlap and N+1 redundancy (`powered_by` / `cooled_by`).
+        Returns 409 `GuardrailConflictProblem` when a `HARD_BLOCK` is detected
+        without a valid `override` and `scheduling:override` permission.
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMaintenanceWindowRequest'
+      responses:
+        '201':
+          description: Maintenance Window created (`SCHEDULED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceWindowSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/GuardrailConflict'
+
+  /api/v1/scheduling/windows/preview:
+    post:
+      operationId: previewMaintenanceWindow
+      summary: Dry-run guardrail & conflict evaluation for a candidate Maintenance Window
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreviewMaintenanceWindowRequest'
+      responses:
+        '200':
+          description: Guardrail conflict evaluation result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WindowPreviewSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/scheduling/windows/{window_id}:
+    get:
+      operationId: getMaintenanceWindow
+      summary: Get a single Maintenance Window by ID
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/WindowIdPath'
+      responses:
+        '200':
+          description: Maintenance Window detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceWindowSingleResponse'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/scheduling/windows/{window_id}/extend:
+    post:
+      operationId: extendMaintenanceWindow
+      summary: Extend `ends_at_utc` of a `SCHEDULED` or `ACTIVE` Maintenance Window
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/WindowIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExtendMaintenanceWindowRequest'
+      responses:
+        '200':
+          description: Maintenance Window extended.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceWindowSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/GuardrailConflict'
+
+  /api/v1/scheduling/windows/{window_id}/end-early:
+    post:
+      operationId: endMaintenanceWindowEarly
+      summary: End an `ACTIVE` Maintenance Window early and trigger post-window reconciliation
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/WindowIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonRequest'
+      responses:
+        '200':
+          description: Maintenance Window completed early and reconciled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceWindowSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/scheduling/windows/{window_id}/cancel:
+    post:
+      operationId: cancelMaintenanceWindow
+      summary: Cancel a `SCHEDULED` or `ACTIVE` Maintenance Window
+      description: If the window was `ACTIVE`, triggers post-window alert reconciliation immediately.
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/WindowIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonRequest'
+      responses:
+        '200':
+          description: Maintenance Window cancelled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceWindowSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/scheduling/pm-schedules:
+    get:
+      operationId: listPmSchedules
+      summary: List Recurring Preventive Maintenance (PM) Schedules
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/Cursor'
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/PageSize'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/PmScheduleStatus'
+      responses:
+        '200':
+          description: Cursor-paginated list of PM Schedules.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PmScheduleListResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+    post:
+      operationId: createPmSchedule
+      summary: Create a Recurring PM Schedule (`ACTIVE`)
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePmScheduleRequest'
+      responses:
+        '201':
+          description: PM Schedule created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PmScheduleSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/scheduling/pm-schedules/{schedule_id}:
+    get:
+      operationId: getPmSchedule
+      summary: Get a single PM Schedule by ID
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/ScheduleIdPath'
+      responses:
+        '200':
+          description: PM Schedule detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PmScheduleSingleResponse'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+    patch:
+      operationId: updatePmSchedule
+      summary: Update or transition (`ACTIVE` | `PAUSED` | `ARCHIVED`) a PM Schedule
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/ScheduleIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePmScheduleRequest'
+      responses:
+        '200':
+          description: PM Schedule updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PmScheduleSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/scheduling/pm-schedules/{schedule_id}/occurrences:
+    get:
+      operationId: listPmOccurrences
+      summary: List materialized and pending occurrences of a PM Schedule
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/Cursor'
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/ScheduleIdPath'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/PmOccurrenceStatus'
+      responses:
+        '200':
+          description: Cursor-paginated list of PM Occurrences.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PmOccurrenceListResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/scheduling/proposals:
+    get:
+      operationId: listScheduleProposals
+      summary: List AI Scheduling Proposals
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/Cursor'
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/PageSize'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ProposalStatus'
+        - name: trigger_source
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ProposalTriggerSource'
+        - name: incident_id
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: Cursor-paginated list of Schedule Proposals.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleProposalListResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/scheduling/proposals/request:
+    post:
+      operationId: requestScheduleProposal
+      summary: Request an On-Demand AI Schedule Proposal (`GENERATING`)
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestScheduleProposalRequest'
+      responses:
+        '202':
+          description: Proposal request accepted (`GENERATING`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleProposalSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/scheduling/proposals/scan:
+    post:
+      operationId: triggerProactiveSchedulingScan
+      summary: Trigger Proactive Scheduling Scan ("Run Scan Now")
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TriggerProactiveScanRequest'
+      responses:
+        '202':
+          description: Proactive scan accepted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProactiveScanAcceptedResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/scheduling/proposals/callback:
+    post:
+      operationId: submitScheduleProposalCallback
+      summary: Internal callback for AI Runtime to submit Scheduling Proposal results
+      security:
+        - SchedulingAgentToken: []
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SchedulingProposalCallbackRequest'
+      responses:
+        '200':
+          description: Proposal callback persisted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleProposalSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/scheduling/proposals/{proposal_id}:
+    get:
+      operationId: getScheduleProposal
+      summary: Get a single AI Schedule Proposal by ID
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/ProposalIdPath'
+      responses:
+        '200':
+          description: Schedule Proposal detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleProposalSingleResponse'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/scheduling/proposals/{proposal_id}/approve:
+    post:
+      operationId: approveScheduleProposal
+      summary: Approve an AI Schedule Proposal and materialize Maintenance Window (and optional Activity)
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/ProposalIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApproveScheduleProposalRequest'
+      responses:
+        '200':
+          description: Proposal approved and Maintenance Window scheduled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleProposalSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/GuardrailConflict'
+
+  /api/v1/scheduling/proposals/{proposal_id}/reject:
+    post:
+      operationId: rejectScheduleProposal
+      summary: Reject an AI Schedule Proposal
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [scheduling:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/ProposalIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonRequest'
+      responses:
+        '200':
+          description: Proposal rejected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleProposalSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+components:
+  securitySchemes:
+    HumanAccessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    SchedulingAgentToken:
+      type: http
+      scheme: bearer
+      description: Internal service dispatch/callback bearer token for AI Runtime.
+
+  parameters:
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Optional key for safely retrying Scheduling mutations (24h TTL; 409 on payload mismatch).
+      schema: { type: string, minLength: 1, maxLength: 255 }
+    FreezeIdPath:
+      name: freeze_id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^frz-[A-Za-z0-9_-]+$', maxLength: 128 }
+    WindowIdPath:
+      name: window_id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^win-[A-Za-z0-9_-]+$', maxLength: 128 }
+    ScheduleIdPath:
+      name: schedule_id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^pms-[A-Za-z0-9_-]+$', maxLength: 128 }
+    ProposalIdPath:
+      name: proposal_id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^prp-[A-Za-z0-9_-]+$', maxLength: 128 }
+
+  responses:
+    GuardrailConflict:
+      description: Request blocked by a Scheduling Guardrail (`CHANGE_FREEZE_OVERLAP` or `REDUNDANCY_N_PLUS_1_LOSS`) or state conflict.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/GuardrailConflictProblem'
+
+  schemas:
+    SchedulingMeta:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/Meta'
+        - type: object
+          required: [schema_version]
+          properties:
+            schema_version:
+              type: string
+              const: '1.0'
+
+    SchedulingScopeType:
+      type: string
+      enum: [SITE, ROOM, RACK, ASSET]
+
+    ChangeFreezeStatus:
+      type: string
+      enum: [ACTIVE, CANCELLED]
+
+    MaintenanceWindowStatus:
+      type: string
+      enum: [SCHEDULED, ACTIVE, COMPLETED, CANCELLED]
+
+    MaintenanceWindowSource:
+      type: string
+      enum: [MANUAL, PM_SCHEDULE, PROPOSAL]
+
+    GuardrailDecision:
+      type: string
+      enum: [CLEAR, SOFT_WARNING_ACKNOWLEDGED, HARD_BLOCK_OVERRIDDEN]
+
+    GuardrailSeverity:
+      type: string
+      enum: [HARD_BLOCK, SOFT_WARNING]
+
+    GuardrailFindingCode:
+      type: string
+      enum:
+        - CHANGE_FREEZE_OVERLAP
+        - REDUNDANCY_N_PLUS_1_LOSS
+        - DIRECT_SCOPE_OVERLAP
+        - BLAST_RADIUS_OVERLAP
+        - RACK_CONCURRENCY_EXCEEDED
+        - OUTSIDE_PREFERRED_HOURS
+
+    OverrideEligibility:
+      type: string
+      enum: [REQUIRES_OVERRIDE_PERMISSION, NOT_OVERRIDABLE]
+
+    ProactiveScanMode:
+      type: string
+      enum: [DISABLED, SCHEDULED, MANUAL_ONLY]
+
+    PmScheduleStatus:
+      type: string
+      enum: [ACTIVE, PAUSED, ARCHIVED]
+
+    PmOverlapPolicy:
+      type: string
+      enum: [SKIP_IF_PREVIOUS_OPEN, ALLOW]
+
+    WindowPolicy:
+      type: string
+      enum: [NONE, AUTO_CREATE]
+
+    AssetLockPolicy:
+      type: string
+      enum: [NONE, LOCK_ON_START]
+
+    PmOccurrenceStatus:
+      type: string
+      enum: [SCHEDULED, MATERIALIZED, BLOCKED_CONFLICT, SKIPPED_OVERLAP, OVERDUE, COMPLETED]
+
+    ProposalTriggerSource:
+      type: string
+      enum: [ON_DEMAND, PROACTIVE_SCAN, PM_CONFLICT]
+
+    ProposalUrgency:
+      type: string
+      enum: [ROUTINE, URGENT]
+
+    ProposalCallbackMode:
+      type: string
+      enum: [UPDATE_EXISTING, CREATE_FROM_SCAN]
+
+    FallbackReasonCode:
+      type: string
+      enum: [LLM_NOT_CONFIGURED, LLM_UNAVAILABLE, LLM_INVALID_OUTPUT]
+
+    ProposalStatus:
+      type: string
+      enum: [GENERATING, PROPOSED, ABSTAINED, APPROVED, REJECTED, EXPIRED, FAILED]
+
+    SynthesisMode:
+      type: string
+      enum: [LLM_RAG, DETERMINISTIC_FALLBACK, ABSTAINED]
+
+    ReasonRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 2000 }
+
+    GuardrailOverrideInput:
+      type: [object, 'null']
+      additionalProperties: false
+      required: [acknowledgement, reason]
+      properties:
+        acknowledgement:
+          type: string
+          const: OVERRIDE
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 1000
+
+    GuardrailFinding:
+      type: object
+      additionalProperties: false
+      required: [code, severity, message, conflicting_ids, affected_asset_refs]
+      properties:
+        code: { $ref: '#/components/schemas/GuardrailFindingCode' }
+        severity: { $ref: '#/components/schemas/GuardrailSeverity' }
+        message: { type: string }
+        downstream_asset_ref: { type: [string, 'null'] }
+        conflicting_ids:
+          type: array
+          items: { type: string }
+        affected_asset_refs:
+          type: array
+          items: { type: string }
+
+    GuardrailConflictProblem:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/ErrorResponse'
+        - type: object
+          required: [override_eligibility, conflicts]
+          properties:
+            override_eligibility: { $ref: '#/components/schemas/OverrideEligibility' }
+            conflicts:
+              type: array
+              items: { $ref: '#/components/schemas/GuardrailFinding' }
+
+    PreferredHourWindow:
+      type: object
+      additionalProperties: false
+      required: [day_of_week, start_hhmm, end_hhmm]
+      properties:
+        day_of_week: { type: integer, minimum: 0, maximum: 6 }
+        start_hhmm: { type: string, pattern: '^([01]\d|2[0-3]):[0-5]\d$' }
+        end_hhmm: { type: string, pattern: '^([01]\d|2[0-3]):[0-5]\d$' }
+
+    SchedulingPolicy:
+      type: object
+      additionalProperties: false
+      required:
+        - policy_id
+        - timezone
+        - preferred_hours
+        - max_concurrent_windows_per_rack
+        - default_lead_time_minutes
+        - proactive_scan_mode
+        - proactive_scan_cron
+        - updated_at_utc
+      properties:
+        policy_id: { type: string, pattern: '^pol-' }
+        timezone:
+          type: string
+          description: Read-only DC timezone sourced from `SCHEDULING_DC_TIMEZONE` (default `Asia/Ho_Chi_Minh`).
+        preferred_hours:
+          type: array
+          items: { $ref: '#/components/schemas/PreferredHourWindow' }
+        max_concurrent_windows_per_rack: { type: integer, minimum: 1, maximum: 50 }
+        default_lead_time_minutes: { type: integer, minimum: 15, maximum: 43200 }
+        proactive_scan_mode: { $ref: '#/components/schemas/ProactiveScanMode' }
+        proactive_scan_cron: { type: [string, 'null'], maxLength: 128 }
+        updated_by: { type: [string, 'null'] }
+        updated_at_utc: { type: string, format: date-time }
+
+    UpdateSchedulingPolicyRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - preferred_hours
+        - max_concurrent_windows_per_rack
+        - default_lead_time_minutes
+        - proactive_scan_mode
+      properties:
+        preferred_hours:
+          type: array
+          maxItems: 28
+          items: { $ref: '#/components/schemas/PreferredHourWindow' }
+        max_concurrent_windows_per_rack: { type: integer, minimum: 1, maximum: 50 }
+        default_lead_time_minutes: { type: integer, minimum: 15, maximum: 43200 }
+        proactive_scan_mode: { $ref: '#/components/schemas/ProactiveScanMode' }
+        proactive_scan_cron: { type: [string, 'null'], maxLength: 128 }
+
+    ChangeFreeze:
+      type: object
+      additionalProperties: false
+      required:
+        - freeze_id
+        - title
+        - reason
+        - scope_type
+        - scope_ids
+        - starts_at_utc
+        - ends_at_utc
+        - status
+        - created_by
+        - created_at_utc
+        - updated_at_utc
+      properties:
+        freeze_id: { type: string, pattern: '^frz-' }
+        title: { type: string }
+        reason: { type: string }
+        scope_type: { $ref: '#/components/schemas/SchedulingScopeType' }
+        scope_ids:
+          type: array
+          items: { type: string }
+        starts_at_utc: { type: string, format: date-time }
+        ends_at_utc: { type: string, format: date-time }
+        status: { $ref: '#/components/schemas/ChangeFreezeStatus' }
+        created_by: { type: string }
+        cancelled_by: { type: [string, 'null'] }
+        cancel_reason: { type: [string, 'null'] }
+        created_at_utc: { type: string, format: date-time }
+        updated_at_utc: { type: string, format: date-time }
+
+    CreateChangeFreezeRequest:
+      type: object
+      additionalProperties: false
+      required: [title, reason, scope_type, scope_ids, starts_at_utc, ends_at_utc]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        reason: { type: string, minLength: 1, maxLength: 2000 }
+        scope_type: { $ref: '#/components/schemas/SchedulingScopeType' }
+        scope_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string, minLength: 1, maxLength: 128 }
+        starts_at_utc: { type: string, format: date-time }
+        ends_at_utc: { type: string, format: date-time }
+
+    MaintenanceWindow:
+      type: object
+      additionalProperties: false
+      required:
+        - window_id
+        - title
+        - reason
+        - scope_type
+        - scope_ids
+        - resolved_asset_refs
+        - starts_at_utc
+        - ends_at_utc
+        - status
+        - source
+        - guardrail_decision
+        - suppressed_alert_count
+        - reconciled_alert_count
+        - created_by
+        - created_at_utc
+        - updated_at_utc
+      properties:
+        window_id: { type: string, pattern: '^win-' }
+        title: { type: string }
+        reason: { type: string }
+        scope_type: { $ref: '#/components/schemas/SchedulingScopeType' }
+        scope_ids:
+          type: array
+          items: { type: string }
+        resolved_asset_refs:
+          type: array
+          items: { type: string }
+        starts_at_utc: { type: string, format: date-time }
+        ends_at_utc: { type: string, format: date-time }
+        status: { $ref: '#/components/schemas/MaintenanceWindowStatus' }
+        source: { $ref: '#/components/schemas/MaintenanceWindowSource' }
+        source_ref_id: { type: [string, 'null'] }
+        ticket_id: { type: [integer, 'null'] }
+        incident_id: { type: [string, 'null'] }
+        guardrail_decision: { $ref: '#/components/schemas/GuardrailDecision' }
+        override_reason: { type: [string, 'null'] }
+        suppressed_alert_count: { type: integer, minimum: 0 }
+        reconciled_alert_count: { type: integer, minimum: 0 }
+        reconciled_at_utc: { type: [string, 'null'], format: date-time }
+        created_by: { type: string }
+        created_at_utc: { type: string, format: date-time }
+        updated_at_utc: { type: string, format: date-time }
+
+    PreviewMaintenanceWindowRequest:
+      type: object
+      additionalProperties: false
+      required: [scope_type, scope_ids, starts_at_utc, ends_at_utc]
+      properties:
+        scope_type: { $ref: '#/components/schemas/SchedulingScopeType' }
+        scope_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string, minLength: 1, maxLength: 128 }
+        starts_at_utc: { type: string, format: date-time }
+        ends_at_utc: { type: string, format: date-time }
+        exclude_window_id: { type: [string, 'null'], maxLength: 128 }
+
+    WindowPreviewResult:
+      type: object
+      additionalProperties: false
+      required: [guardrail_decision, hard_blocks, soft_warnings, resolved_asset_refs]
+      properties:
+        guardrail_decision: { $ref: '#/components/schemas/GuardrailDecision' }
+        resolved_asset_refs:
+          type: array
+          items: { type: string }
+        hard_blocks:
+          type: array
+          items: { $ref: '#/components/schemas/GuardrailFinding' }
+        soft_warnings:
+          type: array
+          items: { $ref: '#/components/schemas/GuardrailFinding' }
+
+    CreateMaintenanceWindowRequest:
+      type: object
+      additionalProperties: false
+      required: [title, reason, scope_type, scope_ids, starts_at_utc, ends_at_utc]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        reason: { type: string, minLength: 1, maxLength: 2000 }
+        scope_type: { $ref: '#/components/schemas/SchedulingScopeType' }
+        scope_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string, minLength: 1, maxLength: 128 }
+        starts_at_utc: { type: string, format: date-time }
+        ends_at_utc: { type: string, format: date-time }
+        ticket_id: { type: [integer, 'null'], minimum: 1 }
+        incident_id: { type: [string, 'null'], maxLength: 128 }
+        override: { $ref: '#/components/schemas/GuardrailOverrideInput' }
+
+    ExtendMaintenanceWindowRequest:
+      type: object
+      additionalProperties: false
+      required: [new_ends_at_utc, reason]
+      properties:
+        new_ends_at_utc: { type: string, format: date-time }
+        reason: { type: string, minLength: 1, maxLength: 2000 }
+        override: { $ref: '#/components/schemas/GuardrailOverrideInput' }
+
+    PmChecklistTemplateItem:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        step_id: { type: [string, 'null'], maxLength: 128 }
+        title: { type: string, minLength: 1, maxLength: 500 }
+        runbook_ref: { type: [string, 'null'], maxLength: 512 }
+
+    PmSchedule:
+      type: object
+      additionalProperties: false
+      required:
+        - schedule_id
+        - title
+        - scope_type
+        - scope_ids
+        - rrule
+        - lead_time_minutes
+        - duration_minutes
+        - overlap_policy
+        - window_policy
+        - asset_lock_policy
+        - checklist_template
+        - default_business_owner_user_id
+        - default_assignee_user_id
+        - priority_id
+        - status
+        - created_by
+        - created_at_utc
+        - updated_at_utc
+      properties:
+        schedule_id: { type: string, pattern: '^pms-' }
+        title: { type: string }
+        description: { type: [string, 'null'] }
+        scope_type: { $ref: '#/components/schemas/SchedulingScopeType' }
+        scope_ids:
+          type: array
+          items: { type: string }
+        rrule: { type: string }
+        lead_time_minutes: { type: integer, minimum: 15 }
+        duration_minutes: { type: integer, minimum: 5 }
+        overlap_policy: { $ref: '#/components/schemas/PmOverlapPolicy' }
+        window_policy: { $ref: '#/components/schemas/WindowPolicy' }
+        asset_lock_policy: { $ref: '#/components/schemas/AssetLockPolicy' }
+        checklist_template:
+          type: array
+          items: { $ref: '#/components/schemas/PmChecklistTemplateItem' }
+        default_business_owner_user_id: { type: string }
+        default_assignee_user_id: { type: string }
+        assignee_role: { type: [string, 'null'] }
+        priority_id: { type: integer, minimum: 1 }
+        status: { $ref: '#/components/schemas/PmScheduleStatus' }
+        next_run_at_utc: { type: [string, 'null'], format: date-time }
+        created_by: { type: string }
+        created_at_utc: { type: string, format: date-time }
+        updated_at_utc: { type: string, format: date-time }
+
+    CreatePmScheduleRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - title
+        - scope_type
+        - scope_ids
+        - rrule
+        - lead_time_minutes
+        - duration_minutes
+        - overlap_policy
+        - window_policy
+        - asset_lock_policy
+        - default_business_owner_user_id
+        - default_assignee_user_id
+        - priority_id
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: [string, 'null'], maxLength: 4000 }
+        scope_type: { $ref: '#/components/schemas/SchedulingScopeType' }
+        scope_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string, minLength: 1, maxLength: 128 }
+        rrule: { type: string, minLength: 3, maxLength: 500 }
+        lead_time_minutes: { type: integer, minimum: 15, maximum: 43200 }
+        duration_minutes: { type: integer, minimum: 5, maximum: 1440 }
+        overlap_policy: { $ref: '#/components/schemas/PmOverlapPolicy' }
+        window_policy: { $ref: '#/components/schemas/WindowPolicy' }
+        asset_lock_policy: { $ref: '#/components/schemas/AssetLockPolicy' }
+        checklist_template:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/PmChecklistTemplateItem' }
+          default: []
+        default_business_owner_user_id: { type: string, minLength: 1, maxLength: 128 }
+        default_assignee_user_id: { type: string, minLength: 1, maxLength: 128 }
+        assignee_role: { type: [string, 'null'], maxLength: 64 }
+        priority_id: { type: integer, minimum: 1 }
+
+    UpdatePmScheduleRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: [string, 'null'], maxLength: 4000 }
+        rrule: { type: string, minLength: 3, maxLength: 500 }
+        lead_time_minutes: { type: integer, minimum: 15, maximum: 43200 }
+        duration_minutes: { type: integer, minimum: 5, maximum: 1440 }
+        overlap_policy: { $ref: '#/components/schemas/PmOverlapPolicy' }
+        window_policy: { $ref: '#/components/schemas/WindowPolicy' }
+        asset_lock_policy: { $ref: '#/components/schemas/AssetLockPolicy' }
+        status: { $ref: '#/components/schemas/PmScheduleStatus' }
+
+    PmOccurrence:
+      type: object
+      additionalProperties: false
+      required:
+        - occurrence_id
+        - schedule_id
+        - occurrence_key
+        - scheduled_start_at_utc
+        - scheduled_end_at_utc
+        - due_at_utc
+        - status
+        - conflict_findings
+        - updated_at_utc
+      properties:
+        occurrence_id: { type: string, pattern: '^pmo-' }
+        schedule_id: { type: string, pattern: '^pms-' }
+        occurrence_key: { type: string }
+        scheduled_start_at_utc: { type: string, format: date-time }
+        scheduled_end_at_utc: { type: string, format: date-time }
+        due_at_utc: { type: string, format: date-time }
+        status: { $ref: '#/components/schemas/PmOccurrenceStatus' }
+        ticket_id: { type: [integer, 'null'] }
+        activity_id: { type: [string, 'null'] }
+        window_id: { type: [string, 'null'] }
+        proposal_id: { type: [string, 'null'] }
+        conflict_findings:
+          type: array
+          items: { $ref: '#/components/schemas/GuardrailFinding' }
+        updated_at_utc: { type: string, format: date-time }
+
+    CandidateSlot:
+      type: object
+      additionalProperties: false
+      required:
+        - slot_index
+        - starts_at_utc
+        - ends_at_utc
+        - score
+        - blast_radius_count
+        - soft_warnings
+        - batch_consolidated_ids
+      properties:
+        slot_index: { type: integer, minimum: 0, maximum: 2 }
+        starts_at_utc: { type: string, format: date-time }
+        ends_at_utc: { type: string, format: date-time }
+        score: { type: number }
+        blast_radius_count: { type: integer, minimum: 0 }
+        soft_warnings:
+          type: array
+          items: { $ref: '#/components/schemas/GuardrailFinding' }
+        batch_consolidated_ids:
+          type: array
+          items: { type: string }
+
+    ProposalCitation:
+      type: object
+      additionalProperties: false
+      required: [source_id, title]
+      properties:
+        source_id: { type: string }
+        title: { type: string }
+        excerpt: { type: [string, 'null'] }
+
+    ScheduleProposal:
+      type: object
+      additionalProperties: false
+      required:
+        - proposal_id
+        - trigger_source
+        - urgency
+        - status
+        - synthesis_mode
+        - target_asset_refs
+        - candidate_slots
+        - checklist_draft
+        - citations
+        - created_at_utc
+        - updated_at_utc
+      properties:
+        proposal_id: { type: string, pattern: '^prp-' }
+        trigger_source: { $ref: '#/components/schemas/ProposalTriggerSource' }
+        urgency: { $ref: '#/components/schemas/ProposalUrgency' }
+        status: { $ref: '#/components/schemas/ProposalStatus' }
+        synthesis_mode: { $ref: '#/components/schemas/SynthesisMode' }
+        fallback_reason_code:
+          anyOf:
+            - $ref: '#/components/schemas/FallbackReasonCode'
+            - type: 'null'
+        target_asset_refs:
+          type: array
+          items: { type: string }
+        incident_id: { type: [string, 'null'] }
+        ticket_id: { type: [integer, 'null'] }
+        pm_occurrence_id: { type: [string, 'null'] }
+        candidate_slots:
+          type: array
+          maxItems: 3
+          items: { $ref: '#/components/schemas/CandidateSlot' }
+        selected_slot_index: { type: [integer, 'null'], minimum: 0, maximum: 2 }
+        rationale: { type: [string, 'null'] }
+        checklist_draft:
+          type: array
+          items: { $ref: '#/components/schemas/PmChecklistTemplateItem' }
+        citations:
+          type: array
+          items: { $ref: '#/components/schemas/ProposalCitation' }
+        abstain_reason: { type: [string, 'null'] }
+        approved_window_id: { type: [string, 'null'] }
+        approved_by: { type: [string, 'null'] }
+        rejected_reason: { type: [string, 'null'] }
+        expires_at_utc: { type: [string, 'null'], format: date-time }
+        created_at_utc: { type: string, format: date-time }
+        updated_at_utc: { type: string, format: date-time }
+
+    RequestScheduleProposalRequest:
+      type: object
+      additionalProperties: false
+      required: [target_asset_refs, duration_minutes, search_from_utc, search_to_utc, urgency]
+      properties:
+        target_asset_refs:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string, minLength: 1, maxLength: 128 }
+        duration_minutes: { type: integer, minimum: 5, maximum: 1440 }
+        search_from_utc: { type: string, format: date-time }
+        search_to_utc: { type: string, format: date-time }
+        urgency: { $ref: '#/components/schemas/ProposalUrgency' }
+        incident_id: { type: [string, 'null'], maxLength: 128 }
+        ticket_id: { type: [integer, 'null'], minimum: 1 }
+
+    TriggerProactiveScanRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        lookback_days: { type: integer, minimum: 1, maximum: 90, default: 14 }
+        horizon_days: { type: integer, minimum: 1, maximum: 30, default: 7 }
+
+    ProactiveScanAccepted:
+      type: object
+      additionalProperties: false
+      required: [scan_id, triggered_at_utc]
+      properties:
+        scan_id: { type: string }
+        triggered_at_utc: { type: string, format: date-time }
+
+    SchedulingProposalCallbackRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - schema_version
+        - proposal_id
+        - event_time_utc
+        - ingested_time_utc
+        - status
+        - synthesis_mode
+        - candidate_slots
+        - checklist_draft
+        - citations
+      properties:
+        schema_version: { type: string, const: '1.0' }
+        callback_mode:
+          $ref: '#/components/schemas/ProposalCallbackMode'
+          default: UPDATE_EXISTING
+        proposal_id: { type: string, pattern: '^prp-' }
+        scan_id: { type: [string, 'null'], maxLength: 128 }
+        trigger_source:
+          anyOf:
+            - $ref: '#/components/schemas/ProposalTriggerSource'
+            - type: 'null'
+        urgency:
+          anyOf:
+            - $ref: '#/components/schemas/ProposalUrgency'
+            - type: 'null'
+        target_asset_refs:
+          anyOf:
+            - type: array
+              minItems: 1
+              maxItems: 100
+              items: { type: string, minLength: 1, maxLength: 128 }
+            - type: 'null'
+        event_time_utc: { type: string, format: date-time }
+        ingested_time_utc: { type: string, format: date-time }
+        status:
+          type: string
+          enum: [PROPOSED, ABSTAINED, FAILED]
+        synthesis_mode: { $ref: '#/components/schemas/SynthesisMode' }
+        fallback_reason_code:
+          anyOf:
+            - $ref: '#/components/schemas/FallbackReasonCode'
+            - type: 'null'
+        candidate_slots:
+          type: array
+          maxItems: 3
+          items: { $ref: '#/components/schemas/CandidateSlot' }
+        rationale: { type: [string, 'null'], maxLength: 4000 }
+        checklist_draft:
+          type: array
+          items: { $ref: '#/components/schemas/PmChecklistTemplateItem' }
+        citations:
+          type: array
+          items: { $ref: '#/components/schemas/ProposalCitation' }
+        abstain_reason: { type: [string, 'null'], maxLength: 2000 }
+
+    ApproveScheduleProposalRequest:
+      type: object
+      additionalProperties: false
+      required: [selected_slot_index]
+      properties:
+        selected_slot_index: { type: integer, minimum: 0, maximum: 2 }
+        adjusted_starts_at_utc: { type: [string, 'null'], format: date-time }
+        adjusted_ends_at_utc: { type: [string, 'null'], format: date-time }
+        override: { $ref: '#/components/schemas/GuardrailOverrideInput' }
+
+    SchedulingPolicySingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/SchedulingPolicy' }
+            meta: { $ref: '#/components/schemas/SchedulingMeta' }
+
+    ChangeFreezeSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/ChangeFreeze' }
+            meta: { $ref: '#/components/schemas/SchedulingMeta' }
+
+    ChangeFreezeListResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/ListResponse'
+        - type: object
+          required: [data, meta, pagination]
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/ChangeFreeze' }
+            meta: { $ref: '#/components/schemas/SchedulingMeta' }
+            pagination: { $ref: './core-api-baseline.openapi.yaml#/components/schemas/CursorPagination' }
+
+    WindowPreviewSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/WindowPreviewResult' }
+            meta: { $ref: '#/components/schemas/SchedulingMeta' }
+
+    MaintenanceWindowSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/MaintenanceWindow' }
+            meta: { $ref: '#/components/schemas/SchedulingMeta' }
+
+    MaintenanceWindowListResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/ListResponse'
+        - type: object
+          required: [data, meta, pagination]
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/MaintenanceWindow' }
+            meta: { $ref: '#/components/schemas/SchedulingMeta' }
+            pagination: { $ref: './core-api-baseline.openapi.yaml#/components/schemas/CursorPagination' }
+
+    PmScheduleSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/PmSchedule' }
+            meta: { $ref: '#/components/schemas/SchedulingMeta' }
+
+    PmScheduleListResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/ListResponse'
+        - type: object
+          required: [data, meta, pagination]
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/PmSchedule' }
+            meta: { $ref: '#/components/schemas/SchedulingMeta' }
+            pagination: { $ref: './core-api-baseline.openapi.yaml#/components/schemas/CursorPagination' }
+
+    PmOccurrenceListResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/ListResponse'
+        - type: object
+          required: [data, meta, pagination]
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/PmOccurrence' }
+            meta: { $ref: '#/components/schemas/SchedulingMeta' }
+            pagination: { $ref: './core-api-baseline.openapi.yaml#/components/schemas/CursorPagination' }
+
+    ScheduleProposalSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/ScheduleProposal' }
+            meta: { $ref: '#/components/schemas/SchedulingMeta' }
+
+    ScheduleProposalListResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/ListResponse'
+        - type: object
+          required: [data, meta, pagination]
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/ScheduleProposal' }
+            meta: { $ref: '#/components/schemas/SchedulingMeta' }
+            pagination: { $ref: './core-api-baseline.openapi.yaml#/components/schemas/CursorPagination' }
+
+    ProactiveScanAcceptedResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data, meta]
+          properties:
+            data: { $ref: '#/components/schemas/ProactiveScanAccepted' }
+            meta: { $ref: '#/components/schemas/SchedulingMeta' }

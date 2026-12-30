@@ -90,6 +90,41 @@ paths:
           in: query
           required: false
           schema: { type: string }
+        - name: suppression_state
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/AlertSuppressionState' }
+        - name: site_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: room_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: rack_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: from
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: search
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [alert_id_asc, last_seen_at_desc, starts_at_desc, severity_desc]
+            default: alert_id_asc
       responses:
         '200':
           description: Paginated list of normalized alerts.
@@ -109,6 +144,190 @@ paths:
         '401':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
         '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/monitoring/alert-rules:
+    get:
+      operationId: listAlertRules
+      summary: List live Grafana Unified Alerting rules (simplified view)
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [monitoring:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/Cursor'
+        - name: page_size
+          in: query
+          required: false
+          description: Maximum number of alert rules returned per page.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: state
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/AlertRuleState' }
+        - name: severity
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/AlertRuleSeverity' }
+        - name: search
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: Paginated list of simplified Grafana alert rules.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: './core-api-baseline.openapi.yaml#/components/schemas/ListResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/AlertRuleSummaryV1' }
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '502':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/monitoring/alert-rules/{rule_uid}:
+    get:
+      operationId: getAlertRule
+      summary: Get a single Grafana alert rule detail
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [monitoring:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - name: rule_uid
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        '200':
+          description: Simplified Grafana alert rule detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertRuleSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '502':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+    patch:
+      operationId: updateAlertRule
+      summary: Update simple parameters of an existing Grafana alert rule
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [monitoring:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - name: rule_uid
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAlertRuleRequestV1'
+      responses:
+        '200':
+          description: Updated Grafana alert rule detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertRuleSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '422':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '502':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/monitoring/alert-rules/{rule_uid}/pause:
+    post:
+      operationId: pauseAlertRule
+      summary: Pause an active Grafana alert rule
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [monitoring:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - name: rule_uid
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        '200':
+          description: Paused Grafana alert rule detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertRuleSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '502':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/monitoring/alert-rules/{rule_uid}/resume:
+    post:
+      operationId: resumeAlertRule
+      summary: Resume a paused Grafana alert rule
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [monitoring:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - name: rule_uid
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        '200':
+          description: Resumed Grafana alert rule detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertRuleSingleResponse'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '502':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
   /api/v1/incidents:
@@ -135,10 +354,37 @@ paths:
           in: query
           required: false
           schema: { type: string }
+        - name: room_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: rack_id
+          in: query
+          required: false
+          schema: { type: string }
         - name: asset_ref
           in: query
           required: false
           schema: { type: string }
+        - name: from
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: search
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [incident_id_asc, opened_at_desc, opened_at_asc, updated_at_desc, severity_desc]
+            default: incident_id_asc
       responses:
         '200':
           description: Paginated Incident list.
@@ -153,6 +399,40 @@ paths:
                       data:
                         type: array
                         items: { $ref: '#/components/schemas/IncidentSummary' }
+
+  /api/v1/incidents/bulk-dismiss:
+    post:
+      operationId: bulkDismissIncidents
+      summary: Bulk dismiss Incident Candidates with partial-success reporting
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [incident:manage]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkDismissIncidentsRequest'
+      responses:
+        '200':
+          description: Bulk dismiss result.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/BulkDismissIncidentsResult'
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
   /api/v1/incidents/stream:
     get:
@@ -395,6 +675,33 @@ paths:
         '409':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
+  /api/v1/incidents/{incident_id}/drafts:
+    get:
+      operationId: listIncidentTicketDrafts
+      summary: List persisted Ticket Drafts for an Incident (newest first)
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [incident:read]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/IncidentIdPath'
+      responses:
+        '200':
+          description: Persisted Ticket Drafts for Incident.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/IncidentTicketDraft' }
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
   /api/v1/incidents/{incident_id}/investigations/{investigation_id}/fail:
     post:
       operationId: reportInvestigationFailure
@@ -593,6 +900,10 @@ components:
       type: string
       enum: [LINKED, UNRESOLVED]
 
+    AlertSuppressionState:
+      type: string
+      enum: [NONE, ASSET_MAINTENANCE, SCHEDULED_WINDOW]
+
     GrafanaWebhookPayload:
       type: object
       required: [status, alerts]
@@ -629,6 +940,11 @@ components:
         asset_ref: { type: [string, 'null'] }
         link_status: { $ref: '#/components/schemas/LinkStatus' }
         incident_id: { type: [string, 'null'] }
+        suppression_state: { $ref: '#/components/schemas/AlertSuppressionState' }
+        suppressed_by_window_id: { type: [string, 'null'] }
+        site_id: { type: [string, 'null'] }
+        room_id: { type: [string, 'null'] }
+        rack_id: { type: [string, 'null'] }
         severity: { $ref: '#/components/schemas/IncidentSeverity' }
         status: { type: string, enum: [firing, resolved] }
         starts_at: { type: string, format: date-time }
@@ -666,6 +982,7 @@ components:
         derived_severity: { $ref: '#/components/schemas/IncidentSeverity' }
         site_id: { type: [string, 'null'] }
         room_id: { type: [string, 'null'] }
+        rack_id: { type: [string, 'null'] }
         root_asset_ref: { type: [string, 'null'] }
         asset_refs:
           type: array
@@ -867,3 +1184,132 @@ components:
           required: [data]
           properties:
             data: { $ref: '#/components/schemas/IncidentDetail' }
+
+    BulkDismissIncidentsRequest:
+      type: object
+      additionalProperties: false
+      required: [incident_ids, reason]
+      properties:
+        incident_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string, minLength: 1, maxLength: 128 }
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+
+    BulkDismissIncidentsResult:
+      type: object
+      additionalProperties: false
+      required: [dismissed_incident_ids, dismissed_count, skipped_count, skipped]
+      properties:
+        dismissed_incident_ids:
+          type: array
+          items: { type: string }
+        dismissed_count: { type: integer, minimum: 0 }
+        skipped_count: { type: integer, minimum: 0 }
+        skipped:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [incident_id, code, message]
+            properties:
+              incident_id: { type: string }
+              code:
+                type: string
+                enum: [NOT_FOUND, STATE_CONFLICT]
+              message: { type: string }
+
+    AlertRuleState:
+      type: string
+      enum: [ACTIVE, PAUSED]
+
+    AlertRuleEditability:
+      type: string
+      enum: [FULL_SIMPLE, METADATA_ONLY]
+
+    AlertRuleSeverity:
+      type: string
+      enum: [critical, high, medium, low, info]
+
+    AlertRuleThresholdOperator:
+      type: string
+      enum: [gt, lt, gte, lte]
+
+    AlertRuleThresholdV1:
+      type: object
+      additionalProperties: false
+      required: [operator, value]
+      properties:
+        operator: { $ref: '#/components/schemas/AlertRuleThresholdOperator' }
+        value: { type: number }
+
+    AlertRuleSummaryV1:
+      type: object
+      additionalProperties: false
+      required:
+        - rule_uid
+        - title
+        - folder_uid
+        - rule_group
+        - state
+        - severity
+        - signal_class
+        - for_duration
+        - summary
+        - editability
+        - threshold
+        - grafana_url
+        - updated_at_utc
+      properties:
+        rule_uid: { type: string }
+        title: { type: string }
+        folder_uid: { type: string }
+        rule_group: { type: string }
+        state: { $ref: '#/components/schemas/AlertRuleState' }
+        severity:
+          oneOf:
+            - $ref: '#/components/schemas/AlertRuleSeverity'
+            - type: 'null'
+        signal_class: { type: [string, 'null'] }
+        for_duration: { type: string }
+        summary: { type: [string, 'null'] }
+        editability: { $ref: '#/components/schemas/AlertRuleEditability' }
+        threshold:
+          oneOf:
+            - $ref: '#/components/schemas/AlertRuleThresholdV1'
+            - type: 'null'
+        grafana_url: { type: string, format: uri }
+        updated_at_utc: { type: [string, 'null'], format: date-time }
+
+    AlertRuleDetailV1:
+      allOf:
+        - $ref: '#/components/schemas/AlertRuleSummaryV1'
+        - type: object
+          required: [no_data_state, exec_err_state, query_summary]
+          properties:
+            no_data_state: { type: string }
+            exec_err_state: { type: string }
+            query_summary: { type: [string, 'null'] }
+
+    UpdateAlertRuleRequestV1:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title: { type: string, minLength: 1, maxLength: 190 }
+        summary: { type: [string, 'null'], maxLength: 1000 }
+        for_duration:
+          type: string
+          pattern: '^([0-9]+(ms|s|m|h|d|w))+$'
+        severity: { $ref: '#/components/schemas/AlertRuleSeverity' }
+        state: { $ref: '#/components/schemas/AlertRuleState' }
+        threshold: { $ref: '#/components/schemas/AlertRuleThresholdV1' }
+
+    AlertRuleSingleResponse:
+      allOf:
+        - $ref: './core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+        - type: object
+          required: [data]
+          properties:
+            data: { $ref: '#/components/schemas/AlertRuleDetailV1' }
