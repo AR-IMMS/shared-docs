@@ -1,0 +1,149 @@
+openapi: 3.1.2
+info:
+  title: AR-IMMS Notifications API
+  version: 1.0.0
+  description: |
+    Pluggable outbound notification channels (`email` reusing SMTP/Resend,
+    `telegram` using Bot API `sendMessage`), routed asynchronously through the
+    transactional Outbox with per-channel cooldown deduplication.
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+
+paths:
+  /api/v1/notification-channels:
+    get:
+      operationId: listNotificationChannels
+      summary: List configured notification channels
+      tags: [Notifications]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [monitoring:read]
+      responses:
+        '200':
+          description: Array of notification channels.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: ./core-api-baseline.openapi.yaml#/components/schemas/SingleResponse
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/NotificationChannel' }
+    post:
+      operationId: createNotificationChannel
+      summary: Create an email or telegram notification channel
+      tags: [Notifications]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [monitoring:manage]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateNotificationChannelRequest' }
+      responses:
+        '201':
+          description: Notification channel created.
+        '400':
+          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
+
+  /api/v1/notification-channels/{channel_id}:
+    patch:
+      operationId: updateNotificationChannel
+      summary: Update a notification channel
+      tags: [Notifications]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [monitoring:manage]
+      parameters:
+        - name: channel_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Notification channel updated.
+    delete:
+      operationId: deleteNotificationChannel
+      summary: Delete a notification channel
+      tags: [Notifications]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [monitoring:manage]
+      parameters:
+        - name: channel_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204':
+          description: Notification channel deleted.
+
+  /api/v1/notification-channels/{channel_id}/test:
+    post:
+      operationId: testNotificationChannel
+      summary: Send a synthetic test notification via channel
+      tags: [Notifications]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [monitoring:manage]
+      parameters:
+        - name: channel_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Delivery outcome (`SENT`, `FAILED`, `SKIPPED_UNCONFIGURED`).
+
+  /api/v1/notification-deliveries:
+    get:
+      operationId: listNotificationDeliveries
+      summary: List recent notification delivery records
+      tags: [Notifications]
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [monitoring:read]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: Array of recent delivery records.
+
+components:
+  schemas:
+    NotificationChannel:
+      type: object
+      required: [channel_id, name, type, enabled, recipients, routing, cooldown_seconds]
+      properties:
+        channel_id: { type: string }
+        name: { type: string }
+        type: { type: string, enum: [email, telegram] }
+        enabled: { type: boolean }
+        recipients:
+          type: object
+          properties:
+            emails: { type: array, items: { type: string, format: email } }
+            telegram_chat_ids: { type: array, items: { type: string } }
+            role_targets: { type: array, items: { type: string, enum: [IT_ADMIN, OPERATOR, TECHNICIAN] } }
+        routing:
+          type: object
+          properties:
+            event_types: { type: array, items: { type: string } }
+            min_severity: { type: string, enum: [CRITICAL, HIGH, MEDIUM, LOW] }
+            site_ids: { type: array, items: { type: string } }
+        cooldown_seconds: { type: integer, minimum: 60, maximum: 86400 }
+    CreateNotificationChannelRequest:
+      type: object
+      required: [name, type]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        type: { type: string, enum: [email, telegram] }
+        enabled: { type: boolean, default: true }
+        recipients: { type: object }
+        routing: { type: object }
+        cooldown_seconds: { type: integer, minimum: 60, maximum: 86400, default: 900 }

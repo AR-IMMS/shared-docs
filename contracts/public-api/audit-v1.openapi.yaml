@@ -143,6 +143,111 @@ paths:
         '403':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
+  /api/v1/audit/events/export:
+    get:
+      operationId: exportAuditEventsStream
+      summary: Stream audit events across multiple cursor pages as raw NDJSON or CEF
+      description: 'Bypasses the 100-record list pagination limit by streaming paginated
+
+        chunks until `max_records` is reached or no matching events remain.
+
+        Always returns raw output without the standard JSON response envelope.
+
+        '
+      tags:
+      - Audit
+      security:
+      - HumanAccessToken: []
+      x-required-permissions:
+      - audit:read
+      parameters:
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - ndjson
+          - cef
+          default: ndjson
+      - name: max_records
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 50000
+          default: 10000
+      - name: occurred_from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - name: occurred_to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - name: actor_id
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      - name: agent_id
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      - name: action
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      - name: resource_type
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      - name: resource_id
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      - name: request_id
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      responses:
+        '200':
+          description: Streamed raw NDJSON or CEF audit export.
+          content:
+            application/x-ndjson:
+              schema:
+                type: string
+            text/plain:
+              schema:
+                type: string
+        '400':
+          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
+        '401':
+          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
+        '403':
+          $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
+
   /api/v1/audit/events/{event_id}:
     get:
       operationId: getAuditEvent

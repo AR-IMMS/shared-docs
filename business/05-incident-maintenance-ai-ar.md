@@ -1,7 +1,7 @@
 # Business Flow 05 — Ticket-driven Maintenance & AI/MR-assisted Support
 
 > **Document type:** Shared business-flow baseline  
-> **Status:** ACCEPTED — business baseline; Asset maintenance-state coordination pending integration design  
+> **Status:** ACCEPTED (2026-12-28 standardized baseline for BR-01, BR-02, BR-14 opt-in asset lock, evidence, and QR verification)  
 > **Domain:** Maintenance  
 > **Primary actor:** Maintenance Technician  
 > **Related flows:** Flow 01 — Infrastructure Asset Management; Flow 03 — Monitoring & Anomaly Detection; Flow 04 — Ticket Management
@@ -175,19 +175,20 @@ These are **logical business concepts**, not a mandate to create a separate data
 | Operator confirms resolution | Flow 03 may mark Incident `RESOLVED` under its own policy. |
 | Ticket Owner accepts closure | Flow 04 may mark Ticket `CLOSED`. |
 
-### 10.2 Asset maintenance-state coordination — **PROPOSED, not accepted integration contract**
+### 10.2 Asset maintenance-state coordination — **ACCEPTED (2026-12-28 Baseline)**
 
-Flow 01 BR-14 previously referenced `EXECUTE`, `RESUME`, and `ABORT`. This Flow 05 baseline uses `PLANNED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, and `ABORTED`. The terminology and public coordination contract must be reconciled before implementation.
+Flow 05 standardizes on **opt-in `requires_asset_lock`** using the lifecycle states `PLANNED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, and `ABORTED`:
 
-Proposed behavior, subject to Flow 01/05 joint design review:
-
-- Starting work (`PLANNED → IN_PROGRESS`) may request `ACTIVE → MAINTENANCE` for affected Assets **when applicable**.
-- Completion may request `MAINTENANCE → ACTIVE` only when no other Activity is executing on that Asset and operational policy permits it.
-- Abort must **not** automatically signal that an Asset is safe or healthy. Record operational concerns and arrange the appropriate next action.
-- Cancelling `PLANNED` work does not modify Asset lifecycle.
-- All Asset transitions use the Asset & Topology public contract. Any concurrency, retry and authorization behavior belongs in the eventual integration design.
-
-**Decision still needed:** whether every `IN_PROGRESS` Activity changes Asset lifecycle, or only those involving actual controlled intervention. Do not infer a mandatory transition from the state diagram alone.
+- **BR-01 (Mandatory Ticket Validation):** When `TICKET_API_ENABLED=true`, creating a Maintenance Activity **MUST** validate that `ticket_id` exists and the caller is authorized to access it; orphaned Activities are rejected.
+- **BR-02 (Ticket Assignee Inheritance):** Maintenance does not maintain an independent free-form `assigned_to`. Execution actions (`start`, `recordStep`, `complete`) enforce that a `TECHNICIAN` caller matches the source Ticket's current assignee (`OPERATOR` override is permitted with an explicit audit fact).
+- **BR-14 / Asset Lock Semantics:**
+  - Starting work (`PLANNED → IN_PROGRESS`) with `requires_asset_lock: true` requests `ACTIVE → MAINTENANCE` for affected Assets (with compensating rollback if partial lock fails).
+  - Completion (`IN_PROGRESS → COMPLETED`) requests `MAINTENANCE → ACTIVE` **only** when no other locking Activity is `IN_PROGRESS` on that Asset.
+  - Abort (`IN_PROGRESS → ABORTED`) **never** auto-unlocks an Asset back to `ACTIVE`.
+  - Manual `maintenance-state` transitions back to `ACTIVE` **MUST** be rejected while any locking Activity on that Asset remains `IN_PROGRESS`.
+  - Cancelling `PLANNED` work does not modify Asset lifecycle.
+  - All Asset transitions go through the Asset & Topology public contract.
+- **Evidence & QR Verification:** Maintenance Activities reuse the Ticket signed private evidence storage for optional photo/file evidence attachments and support an optional QR verification record for field tasks. Recurring PM schedules and Shift Handover remain explicitly **out of scope** for the current baseline.
 
 ## 11. Acceptance criteria
 

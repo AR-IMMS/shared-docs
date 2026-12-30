@@ -9,8 +9,11 @@ info:
     Asset locking (`MAINTENANCE`) is opt-in via `requires_asset_lock=true`.
     Completing unlocks an asset only when no other locking `IN_PROGRESS` activity
     shares it. Aborting never auto-unlocks assets; cancelling never touches asset
-    lifecycle state. Completing or aborting never auto-resolves Incidents or
-    auto-closes Tickets.
+    lifecycle state. Manual asset unlock (`POST /api/v1/asset-topology/assets/{asset_id}/maintenance-state`
+    with `target_state=ACTIVE`) returns `409 Conflict` while any locking `IN_PROGRESS`
+    activity references the asset (BR-14). When `TICKET_API_ENABLED=true`, creating
+    or executing an activity enforces BR-01/BR-02 Ticket validation (`404`/`403`).
+    Completing or aborting never auto-resolves Incidents or auto-closes Tickets.
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 
 paths:
@@ -288,6 +291,175 @@ paths:
         '409':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
+  /api/v1/maintenance-activities/{activity_id}/qr-verifications:
+    post:
+      operationId: verifyMaintenanceActivityQr
+      summary: Record an optional QR verification scan (`IN_PROGRESS` only)
+      description: Resolves the QR value via Asset & Topology and records whether it matches the target asset (or any asset linked to the activity).
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [maintenance:execute]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/ActivityIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [qr_value]
+              properties:
+                qr_value: { type: string, minLength: 1, maxLength: 256 }
+                asset_id: { type: [string, 'null'], minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: QR verification recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceSingleResponse'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/maintenance-activities/{activity_id}/evidence:
+    post:
+      operationId: addMaintenanceActivityEvidence
+      summary: Attach an evidence reference (`IN_PROGRESS` only)
+      description: Attaches an optional photo/log/file evidence reference to the activity or a specific checklist step.
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [maintenance:execute]
+      parameters:
+        - $ref: './core-api-baseline.openapi.yaml#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/ActivityIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ref]
+              properties:
+                ref: { type: string, minLength: 1, maxLength: 1024 }
+                label: { type: [string, 'null'], maxLength: 256 }
+                media_type: { type: [string, 'null'], maxLength: 128 }
+                step_id: { type: [string, 'null'], minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: Evidence reference attached.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceSingleResponse'
+        '403':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '409':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/maintenance-windows:
+    get:
+      operationId: listMaintenanceWindows
+      summary: List scheduled maintenance windows
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [maintenance:read]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [SCHEDULED, ACTIVE, COMPLETED, CANCELLED] }
+        - name: scope_type
+          in: query
+          required: false
+          schema: { type: string, enum: [SITE, ROOM, RACK, ASSET] }
+        - name: scope_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: active_at
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: List of scheduled maintenance windows.
+    post:
+      operationId: createMaintenanceWindow
+      summary: Create a time-bounded scheduled maintenance window for alert suppression
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [maintenance:manage]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, scope_type, scope_id, starts_at, ends_at]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 160 }
+                reason: { type: string, maxLength: 1000 }
+                scope_type: { type: string, enum: [SITE, ROOM, RACK, ASSET] }
+                scope_id: { type: string }
+                starts_at: { type: string, format: date-time }
+                ends_at: { type: string, format: date-time }
+      responses:
+        '201':
+          description: Scheduled maintenance window created.
+  /api/v1/maintenance-windows/{window_id}:
+    get:
+      operationId: getMaintenanceWindow
+      summary: Get a scheduled maintenance window
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [maintenance:read]
+      parameters:
+        - name: window_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Maintenance window details.
+    patch:
+      operationId: updateMaintenanceWindow
+      summary: Update a scheduled or active maintenance window
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [maintenance:manage]
+      parameters:
+        - name: window_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Maintenance window updated.
+  /api/v1/maintenance-windows/{window_id}/cancel:
+    post:
+      operationId: cancelMaintenanceWindow
+      summary: Cancel a scheduled or active maintenance window
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [maintenance:manage]
+      parameters:
+        - name: window_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Maintenance window cancelled.
+
 components:
   parameters:
     IdempotencyKeyHeader:
@@ -369,6 +541,33 @@ components:
         recorded_by: { type: [string, 'null'] }
         recorded_at: { type: [string, 'null'], format: date-time }
 
+    MaintenanceQrVerification:
+      type: object
+      additionalProperties: false
+      required: [verification_id, qr_value, matched, verified_by, verified_at]
+      properties:
+        verification_id: { type: string }
+        asset_id: { type: [string, 'null'] }
+        qr_value: { type: string }
+        matched: { type: boolean }
+        resolved_target_type: { type: [string, 'null'], enum: [asset, rack, null] }
+        resolved_target_id: { type: [string, 'null'] }
+        verified_by: { type: string }
+        verified_at: { type: string, format: date-time }
+
+    MaintenanceEvidenceRef:
+      type: object
+      additionalProperties: false
+      required: [evidence_id, ref, added_by, added_at]
+      properties:
+        evidence_id: { type: string }
+        ref: { type: string }
+        label: { type: [string, 'null'] }
+        media_type: { type: [string, 'null'] }
+        step_id: { type: [string, 'null'] }
+        added_by: { type: string }
+        added_at: { type: string, format: date-time }
+
     MaintenanceActivity:
       type: object
       additionalProperties: false
@@ -397,6 +596,12 @@ components:
         steps:
           type: array
           items: { $ref: '#/components/schemas/MaintenanceStep' }
+        qr_verifications:
+          type: array
+          items: { $ref: '#/components/schemas/MaintenanceQrVerification' }
+        evidence_refs:
+          type: array
+          items: { $ref: '#/components/schemas/MaintenanceEvidenceRef' }
         outcome:
           type: [string, 'null']
           enum: [RESOLVED_CONFIRMED, PARTIAL, UNRESOLVED, INSPECTION_ONLY, NO_ACTION, null]

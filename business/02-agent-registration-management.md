@@ -134,12 +134,13 @@ The JSON illustrates the business inputs only; the **OpenAPI contract is authori
 3. Admin Registry responses omit arbitrary Agent metadata and all credentials, token hashes, and encrypted recovery material. Revocation actor details remain in Audit.
 4. Registry state describes registration only. It does not establish Agent connectivity, Collector activation, or telemetry health.
 
-### 5.3 Uninstall (business scenario; integration pending)
+### 5.3 Uninstall (implemented — Phase 2)
 
-1. Technician invokes local uninstall.
-2. Agent attempts a final notification when possible, then removes Agent-owned components and protected local secrets under OS policy.
-3. Offline uninstall must be possible; final notification is **best-effort**, not a prerequisite for removing software.
-4. Core should not assume a missing uninstall report proves the Agent still runs. Any needed server-side revoke/cleanup follows the management policy.
+1. Technician invokes local `agentctl uninstall` (optional `--skip-remote-notify`).
+2. Before tearing down dependencies or deleting credentials, Agent sends a **best-effort** authenticated `POST /v1/agents/self/uninstall` (5s timeout) to Fleet Manager using its OpAMP Bearer token.
+3. Fleet Manager revokes the enrollment and credentials atomically, disconnects live OpAMP sessions, and publishes `fleet.agent.uninstalled` (plus `fleet.audit.agent_uninstalled`) to JetStream `FLEET_EVENTS`.
+4. `otlp-ingress` evicts cached OTLP principals immediately; Core Backend consumes `fleet.agent.uninstalled` (`core-backend-agent-uninstall`) to revoke `agent_management_fleet_bindings`, clear `agentId` and `discovery` on `asset_topology_assets`, record audit history, and broadcast `agent.uninstalled` over Unified SSE (`fleet.agents`) without echoing `fleet.agent.revoked` back to Fleet.
+5. Offline uninstall remains non-blocking: network or server failures emit a warning and local removal proceeds. Core still does not infer health solely from the absence of an uninstall report.
 
 ### 5.4 Operational Agent Management (post-enrollment; integration pending)
 

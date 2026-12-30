@@ -638,6 +638,54 @@ paths:
                         items:
                           type: string
                         description: Sorted environment variable names reported by the agent via OpAMP non-identifying attributes (`arimms.env_keys`). Values are never transmitted.
+                      lifecycle_status:
+                        type: string
+                        enum: [ACTIVE, STALE]
+                        description: Marked `STALE` by leader-gated stale agent sweeper when silent past `FLEET_STALE_AGENT_THRESHOLD` (cleared automatically on next heartbeat/observation). Emitted via `fleet.agent.stale` NATS event; gRPC `RuntimeHandler` proto extension tracked separately.
+                      stale_since:
+                        type: string
+                        format: date-time
+                      docker_access:
+                        type: string
+                        enum: [accessible, permission_denied, unavailable]
+                      discovery_scanned_at:
+                        type: string
+                        format: date-time
+                      detected_stacks:
+                        type: array
+                        maxItems: 30
+                        items:
+                          type: object
+                          properties:
+                            stack: { type: string, enum: [postgresql, mongodb, redis, mysql, nginx, kafka, clickhouse, rabbitmq, docker, host, unknown] }
+                            supported: { type: boolean }
+                            source: { type: string, enum: [docker_container, host_process, systemd_unit, listening_port, config_hint, tcp_port, host_baseline] }
+                            confidence: { type: string, enum: [high, medium, low] }
+                            runtime_env: { type: string, enum: [container, systemd, host], description: "Persisted in MongoDB and emitted on `fleet.agent.discovery_updated`; gRPC proto extension tracked separately." }
+                            signals:
+                              type: array
+                              maxItems: 16
+                              items: { type: string }
+                            rule_id: { type: string }
+                            priority: { type: integer }
+                            template_hint: { type: string }
+                            name: { type: string }
+                            image: { type: string }
+                            container_name: { type: string }
+                            endpoint_hint: { type: string }
+                            ports:
+                              type: array
+                              maxItems: 16
+                              items: { type: integer }
+                      recommended_templates:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            template_id: { type: string }
+                            name: { type: string }
+                            stack: { type: string }
+                            signal: { type: string }
                   meta:
                     $ref: '#/components/schemas/Meta'
         '400':
@@ -1744,6 +1792,7 @@ paths:
                           enum:
                             - redis
                             - postgresql
+                            - mongodb
                             - docker
                             - host
                             - application

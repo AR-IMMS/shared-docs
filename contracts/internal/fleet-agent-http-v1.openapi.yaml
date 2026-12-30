@@ -202,6 +202,90 @@ paths:
         '401': { $ref: '#/components/responses/NoStoreProblem' }
         '404': { $ref: '#/components/responses/NoStoreProblem' }
         '503': { $ref: '#/components/responses/NoStoreProblem' }
+  /v1/agents/self/uninstall:
+    post:
+      tags: [Agent Lifecycle (Agent HTTP)]
+      summary: Notify Fleet Manager that the authenticated Agent is uninstalling
+      description: Best-effort endpoint invoked by `agentctl uninstall` before local teardown. Atomically revokes the active enrollment and credentials, disconnects live OpAMP sessions, and emits `fleet.agent.uninstalled` on JetStream `FLEET_EVENTS` so Core Backend auto-revokes bindings and `otlp-ingress` evicts cached credentials.
+      security: [{ OpAMPBearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 128, default: AGENT_UNINSTALLED }
+                agent_version: { type: string, maxLength: 64 }
+                purge: { type: boolean }
+      responses:
+        '200':
+          description: Enrollment revoked
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, agent_id, enrollment_id]
+                properties:
+                  status: { type: string, const: revoked }
+                  agent_id: { type: string, format: uuid }
+                  enrollment_id: { type: string, format: uuid }
+                  node_id: { type: string }
+        '401': { $ref: '#/components/responses/NoStoreProblem' }
+        '503': { $ref: '#/components/responses/NoStoreProblem' }
+  /v1/agents/self/discovery:
+    post:
+      tags: [Agent Lifecycle (Agent HTTP)]
+      summary: Report secret-free host stack auto-discovery snapshot
+      description: Reports detected supported stacks (`postgresql`, `mongodb`, `redis`, `docker`, `host`) and unknown container workloads (`stack=unknown`, `supported=false`). Persisted on `identity_agents.discovery`, enriched with `recommended_templates`, and published on `fleet.agent.discovery_updated`.
+      security: [{ OpAMPBearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [docker_access, detected_stacks]
+              properties:
+                docker_access:
+                  type: string
+                  enum: [accessible, permission_denied, unavailable]
+                detected_stacks:
+                  type: array
+                  maxItems: 30
+                  items:
+                    $ref: '#/components/schemas/DetectedStackItem'
+                scanned_at:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: Discovery recorded with recommended templates
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recorded, supported_count, unknown_count, recommended_templates]
+                properties:
+                  recorded: { type: boolean }
+                  supported_count: { type: integer }
+                  unknown_count: { type: integer }
+                  recommended_templates:
+                    type: array
+                    items: { type: object }
+        '400': { $ref: '#/components/responses/NoStoreProblem' }
+        '401': { $ref: '#/components/responses/NoStoreProblem' }
+        '503': { $ref: '#/components/responses/NoStoreProblem' }
   /internal/v1/otlp/credentials/introspect:
     post:
       tags: [OTLP Ingress Introspection]
@@ -372,6 +456,28 @@ components:
         opamp_endpoint: { type: string, format: uri }
         credential_expires_at: { type: [string, 'null'], format: date-time }
         otlp_credential: { $ref: '#/components/schemas/OTLPCredential' }
+    DetectedStackItem:
+      type: object
+      required: [stack, supported, source, confidence]
+      properties:
+        stack:
+          type: string
+          enum: [postgresql, mongodb, redis, docker, host, unknown]
+        supported: { type: boolean }
+        source:
+          type: string
+          enum: [docker_container, host_process, tcp_port, host_baseline]
+        confidence:
+          type: string
+          enum: [high, medium]
+        name: { type: string, maxLength: 128 }
+        image: { type: string, maxLength: 128 }
+        container_name: { type: string, maxLength: 128 }
+        endpoint_hint: { type: string, maxLength: 128 }
+        ports:
+          type: array
+          maxItems: 16
+          items: { type: integer, minimum: 1, maximum: 65535 }
     FieldError:
       type: object
       required: [field, code, message]

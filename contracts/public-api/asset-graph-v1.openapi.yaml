@@ -11,6 +11,13 @@ info:
     Data Platform (`ar-imms-data-platform`) consumes versioned snapshots via
     `GET /api/v1/asset-graph` as an L0 raw input rather than maintaining an
     independent static topology inventory.
+
+    **Wire Compatibility Note (2026-12-28):** The current `core-backend`
+    implementation returns snapshot nodes with `ref`/`status`/`asset_type`,
+    edges with `id`/`src_ref`/`dst_ref`/`source`, and blast-radius results with
+    `max_depth` and `impacted: [{ asset_ref, kind, name, distance, path_edge_kinds }]`.
+    `ar-imms-frontend` normalizes both shapes in
+    `src/services/asset-graph/asset-graph-service.ts`.
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 
 paths:
