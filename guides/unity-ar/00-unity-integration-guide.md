@@ -83,3 +83,15 @@ Contract: [`monitoring-incident-v1.openapi.yaml`](../../contracts/public-api/mon
 
 - `otlp-ingress` validates the Agent's OTLP credential and injects server-verified `node_id` and `agent_id` resource attributes onto all metrics, logs, and traces before forwarding through `otel-gateway` to **Prometheus** and **Grafana**.
 - **`core-backend` does not currently expose a Prometheus/PromQL proxy endpoint.** For live point-in-time inspection inside Unity, use `GET /api/v1/fleet/agents/{agentId}/runtime`, `GET .../diagnostics`, and `POST .../snapshots`. For historical time-series charts filtered by `node_id` or `agent_id`, query Prometheus/Grafana directly (if exposed on the trusted network) or wait for a dedicated Core proxy endpoint if added later.
+
+---
+
+## 7. 2026-12-28 Standardized Field Companion Baseline
+
+Unity AR and Mobile QR clients are standardized as **Field Companions** (read-heavy context presentation + authorized maintenance actions via Core APIs). They do **not** own independent domain state, asset lifecycle rules, or outcome decisions.
+
+To remove extra round-trips and mock data, the following **3 backend endpoints** are standardized for implementation in Phases 1 & 3:
+
+1. **Enriched QR Resolve (`GET /api/v1/asset-topology/qr/{value}`):** Extend `asset` responses with `agent_id`, `manufacturer_serial_number`, `active_incident_count`, `firing_alert_count`, and runtime `detected_stacks`.
+2. **Read-Only PromQL Proxy (`GET /api/v1/monitoring/telemetry/query_range`):** Scoped by `asset_ref` / `node_id` for quick mobile/AR sparklines without exposing Prometheus directly.
+3. **Unified SSE Stream (`GET /api/v1/events/stream`):** Shared NATS-backed realtime stream (Phase 1) replacing incident-only in-memory fan-out.

@@ -1,6 +1,6 @@
 # Fleet Handoff — Stack-Aware Telemetry Builder & Secret Injection
 
-**Status:** Implemented & Live-Verified (P1–P5 Complete)  
+**Status:** Implemented & Live-Verified (P1–P5 Complete; Phase 2 `SecretProvider` chain & Host Stack Auto-Discovery implemented)  
 **Date:** 2026-12-17
 
 ---

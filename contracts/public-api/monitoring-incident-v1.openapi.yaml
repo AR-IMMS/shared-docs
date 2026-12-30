@@ -395,6 +395,49 @@ paths:
         '409':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
+  /api/v1/incidents/{incident_id}/investigations/{investigation_id}/fail:
+    post:
+      operationId: reportInvestigationFailure
+      summary: Report early AI SRE investigation failure and abort Restate wait immediately
+      description: |
+        Called by `sre-agent` when investigation execution fails or callback
+        delivery exhausts retries. Persists failure status and signals the
+        Restate investigation workflow so it aborts early instead of waiting
+        for the full timeout window.
+      security:
+        - ServiceAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/IncidentIdPath'
+        - name: investigation_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [failure_code]
+              properties:
+                failure_code: { type: string, minLength: 1, maxLength: 128 }
+                message: { type: string, maxLength: 2000 }
+                retryable: { type: boolean }
+                failed_at: { type: string, maxLength: 64 }
+      responses:
+        '200':
+          description: Investigation failure recorded and early-abort signal sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
   /api/v1/incidents/{incident_id}/ticket-draft:
     post:
       operationId: prepareIncidentTicketDraft

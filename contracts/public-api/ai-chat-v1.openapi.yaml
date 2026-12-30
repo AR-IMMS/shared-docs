@@ -1,0 +1,278 @@
+openapi: 3.1.2
+info:
+  title: AR-IMMS Read-Only AI SRE Operator Chat API
+  version: 1.0.0
+  description: |
+    Option 3 async owner-scoped Operator AI Chat contract implemented in
+    `core-backend` (`AiChatController`, `/api/v1/ai/*`) and backed by the
+    stateless `sre-agent` read-only harness (`POST /v1/chat`).
+
+    Every session and run is strictly owner-scoped (`ownerId === caller.userId`);
+    cross-user access returns `403 Forbidden`. Live progress events are emitted
+    over a session-scoped SSE stream (`/sessions/{session_id}/stream`), never
+    through a global broadcast channel.
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+
+paths:
+  /api/v1/ai/chat:
+    post:
+      operationId: submitAiChat
+      summary: Submit an async read-only SRE AI chat prompt
+      description: |
+        Creates or reuses an owner-scoped session, persists a `QUEUED` run in
+        MongoDB, appends a `run.accepted` event, writes an `AuditFactV2`
+        (`incidents.ai_chat.submitted`) to the outbox, and dispatches
+        `POST {SRE_AGENT_BASE_URL}/v1/chat` with up to 8 recent completed turns.
+        If dispatch fails immediately, the run is marked `FAILED` and a
+        `run.failed` event is appended to the session stream.
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [incident:read]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitAiChatRequest'
+      responses:
+        '202':
+          description: Chat run accepted and queued (or immediately marked `FAILED` if dispatch failed).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmitAiChatResponse'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          description: Target session belongs to another user.
+          content:
+            application/problem+json:
+              schema:
+                $ref: './core-api-baseline.openapi.yaml#/components/schemas/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/ai/sessions:
+    get:
+      operationId: listAiChatSessions
+      summary: List AI chat sessions owned by the authenticated caller
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [incident:read]
+      responses:
+        '200':
+          description: Owner-scoped AI chat sessions sorted by `updated_at` descending.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AiChatSession'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/ai/sessions/{session_id}/stream:
+    get:
+      operationId: streamAiChatSession
+      summary: Owner-scoped SSE stream for AI chat session progress events
+      description: |
+        Streams persisted events after `Last-Event-ID` (monotonic per-session
+        integer `seq`), followed by live session-scoped events and a 25s
+        `heartbeat` event.
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [incident:read]
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: { type: string }
+      responses:
+        '200':
+          description: Server-Sent Events stream (`run.accepted`, `run_start`, `turn_start`, `tool_start`, `tool_end`, `compaction`, `turn_end`, `run_end`, `answer.final`, `run.failed`, `heartbeat`).
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          description: Session belongs to another user.
+          content:
+            application/problem+json:
+              schema:
+                $ref: './core-api-baseline.openapi.yaml#/components/schemas/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/ai/runs/{run_id}:
+    get:
+      operationId: getAiChatRun
+      summary: Get an owner-scoped AI chat run detail and event log
+      security:
+        - HumanAccessToken: []
+      x-required-permissions: [incident:read]
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: AI chat run detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiChatRun'
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '403':
+          description: Run belongs to another user.
+          content:
+            application/problem+json:
+              schema:
+                $ref: './core-api-baseline.openapi.yaml#/components/schemas/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/ai/runs/{run_id}/events:
+    post:
+      operationId: ingestAiChatRunEvent
+      summary: Internal callback for `sre-agent` to emit chat run events
+      description: |
+        Authenticated by `SreAgentTokenGuard` (`MONITORING_SRE_AGENT_TOKEN`).
+        Atomically assigns the next per-session `seq`, persists the event into
+        MongoDB, updates run status (`RUNNING`, `COMPLETED` on `answer.final`,
+        or `FAILED` on `run.failed`), and emits to the owner's session SSE stream.
+      security:
+        - SreAgentToken: []
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestAiChatEventRequest'
+      responses:
+        '200':
+          description: Event persisted and published to session SSE stream.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accepted, seq]
+                properties:
+                  accepted: { type: boolean, const: true }
+                  seq: { type: integer, minimum: 1 }
+        '401':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+components:
+  securitySchemes:
+    HumanAccessToken:
+      $ref: './core-api-baseline.openapi.yaml#/components/securitySchemes/HumanAccessToken'
+    SreAgentToken:
+      type: http
+      scheme: bearer
+      description: Static bearer token configured via `MONITORING_SRE_AGENT_TOKEN` (timing-safe check).
+
+  schemas:
+    SubmitAiChatRequest:
+      type: object
+      additionalProperties: false
+      required: [message]
+      properties:
+        session_id: { type: string, minLength: 1, maxLength: 128 }
+        message: { type: string, minLength: 1, maxLength: 4000 }
+        context_hints:
+          type: object
+          additionalProperties: true
+
+    SubmitAiChatResponse:
+      type: object
+      required: [run_id, session_id, status]
+      properties:
+        run_id: { type: string }
+        session_id: { type: string }
+        status: { type: string, enum: [QUEUED, RUNNING, COMPLETED, FAILED] }
+
+    AiChatSession:
+      type: object
+      required: [session_id, owner_id, title, last_run_id, created_at, updated_at]
+      properties:
+        session_id: { type: string }
+        owner_id: { type: string }
+        title: { type: string }
+        last_run_id: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    AiChatRunEvent:
+      type: object
+      required: [seq, event, summary, payload, timestamp]
+      properties:
+        seq: { type: integer, minimum: 1 }
+        event: { type: string }
+        summary: { type: string }
+        payload:
+          type: object
+          additionalProperties: true
+        timestamp: { type: string }
+
+    AiChatRun:
+      type: object
+      required:
+        - run_id
+        - session_id
+        - status
+        - message
+        - answer
+        - detected_intent
+        - response_payload
+        - error
+        - events
+        - created_at
+        - updated_at
+      properties:
+        run_id: { type: string }
+        session_id: { type: string }
+        status: { type: string, enum: [QUEUED, RUNNING, COMPLETED, FAILED] }
+        message: { type: string }
+        answer: { type: [string, 'null'] }
+        detected_intent: { type: [string, 'null'] }
+        response_payload:
+          type: [object, 'null']
+          additionalProperties: true
+        error: { type: [string, 'null'] }
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiChatRunEvent'
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    IngestAiChatEventRequest:
+      type: object
+      additionalProperties: false
+      required: [event, timestamp]
+      properties:
+        event: { type: string, minLength: 1, maxLength: 64 }
+        summary: { type: string, maxLength: 1000, default: '' }
+        payload:
+          type: object
+          additionalProperties: true
+        timestamp: { type: string, minLength: 1, maxLength: 64 }

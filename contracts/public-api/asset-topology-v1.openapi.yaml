@@ -1388,6 +1388,14 @@ components:
           oneOf:
             - $ref: '#/components/schemas/CurrentAssetPlacement'
             - type: 'null'
+        hardware:
+          oneOf:
+            - $ref: '#/components/schemas/AssetHardwareInfo'
+            - type: 'null'
+        discovered_stacks:
+          oneOf:
+            - $ref: '#/components/schemas/AssetDiscoverySnapshot'
+            - type: 'null'
     AssetReference:
       type: object
       required: [id, name, asset_type, lifecycle_state, agent_id, current_placement]
@@ -1401,6 +1409,64 @@ components:
           oneOf:
             - $ref: '#/components/schemas/CurrentAssetPlacement'
             - type: 'null'
+        hardware:
+          oneOf:
+            - $ref: '#/components/schemas/AssetHardwareInfo'
+            - type: 'null'
+        discovered_stacks:
+          oneOf:
+            - $ref: '#/components/schemas/AssetDiscoverySnapshot'
+            - type: 'null'
+    AssetHardwareInfo:
+      type: object
+      additionalProperties: false
+      properties:
+        serial_number: { type: [string, 'null'] }
+        cpu_arch: { type: [string, 'null'] }
+        primary_ip: { type: [string, 'null'] }
+        ip_addresses:
+          type: array
+          items: { type: string }
+        os: { type: [string, 'null'] }
+        os_version: { type: [string, 'null'] }
+        vendor: { type: [string, 'null'] }
+        hostname: { type: [string, 'null'] }
+        observed_at: { type: string, format: date-time }
+    AssetDetectedStack:
+      type: object
+      required: [stack, supported, source, confidence]
+      properties:
+        stack: { type: string }
+        supported: { type: boolean }
+        source: { type: string }
+        confidence: { type: string }
+        name: { type: string }
+        image: { type: string }
+        container_name: { type: string }
+        endpoint_hint: { type: string }
+        ports:
+          type: array
+          items: { type: integer }
+    AssetRecommendedTemplate:
+      type: object
+      required: [template_id, name, stack, signal]
+      properties:
+        template_id: { type: string }
+        name: { type: string }
+        stack: { type: string }
+        signal: { type: string }
+    AssetDiscoverySnapshot:
+      type: object
+      required: [docker_access, detected_stacks, recommended_templates, scanned_at]
+      properties:
+        docker_access: { type: string, enum: [accessible, permission_denied, unavailable] }
+        detected_stacks:
+          type: array
+          items: { $ref: '#/components/schemas/AssetDetectedStack' }
+        recommended_templates:
+          type: array
+          items: { $ref: '#/components/schemas/AssetRecommendedTemplate' }
+        scanned_at: { type: string, format: date-time }
     RegisterAssetRequest:
       type: object
       additionalProperties: false
