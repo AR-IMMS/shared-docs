@@ -1,7 +1,7 @@
 openapi: 3.1.2
 info:
   title: AR-IMMS Unified Realtime Events SSE API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     Multi-replica Server-Sent Events (SSE) stream backed by NATS JetStream
     stream `PLATFORM_REALTIME` (`realtime.>`). Falls back to a bounded
@@ -9,6 +9,15 @@ info:
 
     Existing `/api/v1/incidents/stream` remains available as a
     backward-compatible alias scoped to `incidents`.
+
+    ### Anti-Buffering & Immediate Flush Guarantees
+    - The server emits an initial `event: heartbeat` frame immediately (`t=0ms`)
+      upon subscription so NestJS commits and flushes HTTP response headers
+      immediately instead of waiting for the 25s interval tick.
+    - Response headers explicitly include:
+      - `Content-Type: text/event-stream; charset=utf-8`
+      - `Cache-Control: no-cache, no-transform`
+      - `X-Accel-Buffering: no`
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 
 paths:
@@ -19,9 +28,17 @@ paths:
       description: |
         Each requested topic requires its corresponding IAM permission:
         - `incidents` -> `incident:read`
-        - `fleet.agents` -> `fleet:read` (`agent.uninstalled`, `agent.discovery_updated`, `agent.stale`)
-        - `fleet.deployments` -> `fleet:read`
-        - `fleet.operations` -> `fleet:read`
+        - `fleet.agents` -> `fleet:read`
+          - `agent.enrolled` (emitted by `core-backend` after `fleet.enrollment.completed` commits a new binding)
+          - `agent.connectivity_changed` (edge-triggered by `fleet-manager` on OpAMP `OFFLINE <-> ONLINE` transitions; never per heartbeat; enriched with `node_id` by `core-backend`)
+          - `agent.assignment_updated` (emitted by `fleet-manager` when `Assignment` state/status/health/error/ownership changes)
+          - `agent.revoked` (emitted by `core-backend` on manual unlink, retire/purge, or enrollment self-heal; deduplicated via `event_id`)
+          - `invitation.changed` (emitted by `fleet-manager` on invitation create `PENDING` and cancel `CANCELLED`, always including `node_id`)
+          - `agent.uninstalled` (emitted by `core-backend` after `fleet.agent.uninstalled` revocation commits)
+          - `agent.discovery_updated` (emitted by `core-backend` after discovery projection updates)
+          - `agent.stale` (emitted by `fleet-manager` stale sweeper and bridged by `core-backend`)
+        - `fleet.deployments` -> `fleet:read` (`fleet.deployment.updated`)
+        - `fleet.operations` -> `fleet:read` (`fleet.operation.updated`)
         - `maintenance` -> `maintenance:read` (`maintenance.activity.created`, `maintenance.activity.started`, `maintenance.activity.step_recorded`, `maintenance.activity.qr_verified`, `maintenance.activity.evidence_added`, `maintenance.activity.completed`, `maintenance.activity.aborted`, `maintenance.activity.cancelled`, window events)
         - `notifications` -> `monitoring:read`
       tags: [Realtime Events]
@@ -34,7 +51,7 @@ paths:
           description: Comma-separated list of topics. Defaults to `incidents`.
           schema:
             type: string
-            example: incidents,fleet.deployments,maintenance,notifications
+            example: incidents,fleet.agents,fleet.deployments,maintenance,notifications
         - name: last_event_id
           in: query
           required: false
@@ -49,7 +66,18 @@ paths:
             type: string
       responses:
         '200':
-          description: Server-Sent Events stream with 25s heartbeat frames.
+          description: Server-Sent Events stream with immediate initial heartbeat (`t=0ms`) and 25s recurring heartbeat frames.
+          headers:
+            Cache-Control:
+              description: Disables proxy buffering and transformation.
+              schema:
+                type: string
+                example: no-cache, no-transform
+            X-Accel-Buffering:
+              description: Disables Nginx/reverse-proxy response buffering.
+              schema:
+                type: string
+                example: 'no'
           content:
             text/event-stream:
               schema:
@@ -60,3 +88,81 @@ paths:
           $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
         '403':
           $ref: ./core-api-baseline.openapi.yaml#/components/responses/Problem
+
+components:
+  schemas:
+    RealtimeEventEnvelope:
+      type: object
+      required: [event_id, topic, type, occurred_at, payload]
+      properties:
+        event_id:
+          type: string
+        topic:
+          type: string
+          enum:
+            - incidents
+            - fleet.agents
+            - fleet.deployments
+            - fleet.operations
+            - maintenance
+            - notifications
+        type:
+          type: string
+        occurred_at:
+          type: string
+          format: date-time
+        entity_id:
+          type: string
+        payload:
+          type: object
+          additionalProperties: true
+    AgentEnrolledPayload:
+      type: object
+      required: [topic, agent_id, node_id, invitation_id, enrollment_id, occurred_at]
+      properties:
+        topic: { type: string, const: fleet.agents }
+        agent_id: { type: string, format: uuid }
+        node_id: { type: string }
+        invitation_id: { type: string }
+        enrollment_id: { type: string, format: uuid }
+        occurred_at: { type: string, format: date-time }
+    AgentConnectivityChangedPayload:
+      type: object
+      required: [topic, agent_id, node_id, connectivity, last_seen_at, occurred_at]
+      properties:
+        topic: { type: string, const: fleet.agents }
+        agent_id: { type: string, format: uuid }
+        node_id: { type: [string, 'null'] }
+        connectivity: { type: string, enum: [ONLINE, OFFLINE] }
+        last_seen_at: { type: [string, 'null'], format: date-time }
+        occurred_at: { type: string, format: date-time }
+    AgentAssignmentUpdatedPayload:
+      type: object
+      required: [topic, agent_id, desired_revision_id, state, managed_by, occurred_at]
+      properties:
+        topic: { type: string, const: fleet.agents }
+        agent_id: { type: string, format: uuid }
+        desired_revision_id: { type: string, format: uuid }
+        state: { type: string, enum: [PENDING, CONVERGED, ERROR] }
+        managed_by: { type: string, enum: [MANUAL, POLICY] }
+        last_error: { type: string }
+        occurred_at: { type: string, format: date-time }
+    AgentRevokedPayload:
+      type: object
+      required: [topic, node_id, status, reason, occurred_at]
+      properties:
+        topic: { type: string, const: fleet.agents }
+        agent_id: { type: string, format: uuid }
+        node_id: { type: string }
+        status: { type: string, const: REVOKED }
+        reason: { type: string }
+        occurred_at: { type: string, format: date-time }
+    InvitationChangedPayload:
+      type: object
+      required: [topic, node_id, invitation_id, status, occurred_at]
+      properties:
+        topic: { type: string, const: fleet.agents }
+        node_id: { type: string }
+        invitation_id: { type: string }
+        status: { type: string, enum: [PENDING, CANCELLED] }
+        occurred_at: { type: string, format: date-time }
