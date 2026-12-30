@@ -1,0 +1,470 @@
+openapi: 3.1.2
+info:
+  title: AR-IMMS Core Internal Read-Only SRE API
+  version: 1.0.0
+  description: |
+    Strictly read-only internal HTTP API exposed by `core-backend` for the
+    AI SRE Agent (`ar-imms-data-platform/src/ai_runtime`, BR-09 compliance).
+
+    Verified directly against:
+    - `core-backend/src/modules/incidents/presentation/sre-internal-read.controller.ts`
+    - `core-backend/src/modules/incidents/application/incident-serializer.ts`
+    - `core-backend/src/modules/asset-topology/contracts/asset-graph.contract.ts`
+
+    Authentication:
+    - Protected by `SreAgentTokenGuard` (fail-closed timing-safe bearer check
+      against `MONITORING_SRE_AGENT_TOKEN`).
+    - Missing or invalid token returns `401 Unauthorized`.
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+
+servers:
+  - url: http://core-backend:8080
+    description: Internal Core Backend Service
+
+tags:
+  - name: Internal SRE
+    description: Read-only Incident, Asset, and Asset Graph endpoints for AI SRE.
+
+paths:
+  /api/v1/internal/sre/incidents:
+    get:
+      operationId: sreListIncidents
+      summary: Internal read-only Incident list for SRE Agent
+      tags: [Internal SRE]
+      security:
+        - SreAgentToken: []
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 512 }
+        - name: page_size
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/IncidentStatus' }
+        - name: severity
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/IncidentSeverity' }
+        - name: site_id
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: room_id
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: rack_id
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: asset_ref
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 256 }
+        - name: from
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: search
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - incident_id_asc
+              - opened_at_desc
+              - opened_at_asc
+              - updated_at_desc
+              - severity_desc
+            default: incident_id_asc
+      responses:
+        '200':
+          description: Filtered Incidents for SRE investigation.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '../public-api/core-api-baseline.openapi.yaml#/components/schemas/ListResponse'
+                  - type: object
+                    required: [data, pagination]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/IncidentSummary' }
+                      pagination:
+                        $ref: '../public-api/core-api-baseline.openapi.yaml#/components/schemas/CursorPagination'
+        '400':
+          $ref: '../public-api/core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../public-api/core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/internal/sre/incidents/{incident_id}:
+    get:
+      operationId: sreGetIncidentDetail
+      summary: Internal read-only Incident detail for SRE Agent
+      tags: [Internal SRE]
+      security:
+        - SreAgentToken: []
+      parameters:
+        - name: incident_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: Incident detail with alerts, blast radius, and investigation runs.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '../public-api/core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/IncidentDetail' }
+        '400':
+          $ref: '../public-api/core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../public-api/core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../public-api/core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/internal/sre/assets:
+    get:
+      operationId: sreSearchAssets
+      summary: Internal read-only Asset search by name for SRE Agent
+      tags: [Internal SRE]
+      security:
+        - SreAgentToken: []
+      parameters:
+        - name: search
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 120 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 20, default: 10 }
+      responses:
+        '200':
+          description: Matching canonical Assets.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '../public-api/core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        additionalProperties: false
+                        required: [items]
+                        properties:
+                          items:
+                            type: array
+                            items: { $ref: '#/components/schemas/InternalAssetSummary' }
+        '400':
+          $ref: '../public-api/core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../public-api/core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/internal/sre/assets/{asset_id}:
+    get:
+      operationId: sreGetAsset
+      summary: Internal read-only Asset lookup by ID or name fallback for SRE Agent
+      tags: [Internal SRE]
+      security:
+        - SreAgentToken: []
+      parameters:
+        - name: asset_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: Canonical Asset details.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '../public-api/core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/InternalAssetSummary' }
+        '400':
+          $ref: '../public-api/core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../public-api/core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../public-api/core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+  /api/v1/internal/sre/asset-graph/blast-radius:
+    get:
+      operationId: sreGetBlastRadius
+      summary: Internal read-only blast radius query for SRE Agent
+      tags: [Internal SRE]
+      security:
+        - SreAgentToken: []
+      parameters:
+        - name: asset_ref
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 256 }
+        - name: depth
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 6, default: 2 }
+      responses:
+        '200':
+          description: Impacted nodes within BFS depth.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '../public-api/core-api-baseline.openapi.yaml#/components/schemas/SingleResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/BlastRadiusResult' }
+        '400':
+          $ref: '../public-api/core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../public-api/core-api-baseline.openapi.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../public-api/core-api-baseline.openapi.yaml#/components/responses/Problem'
+
+components:
+  securitySchemes:
+    SreAgentToken:
+      type: http
+      scheme: bearer
+      description: Static bearer token matching `MONITORING_SRE_AGENT_TOKEN` (fail-closed).
+
+  schemas:
+    IncidentStatus:
+      type: string
+      enum:
+        - CANDIDATE
+        - DISMISSED
+        - OPEN
+        - INVESTIGATING
+        - REMEDIATING
+        - VERIFYING
+        - RESOLVED
+        - CLOSED
+
+    IncidentSeverity:
+      type: string
+      enum: [CRITICAL, HIGH, MEDIUM, LOW]
+
+    LinkedAlert:
+      type: object
+      required:
+        - alert_id
+        - fingerprint
+        - rule_uid
+        - signal_class
+        - asset_ref
+        - link_status
+        - incident_id
+        - severity
+        - status
+        - starts_at
+        - ends_at
+        - last_seen_at
+        - occurrence_count
+        - labels
+      properties:
+        alert_id: { type: string }
+        fingerprint: { type: string }
+        rule_uid: { type: string }
+        signal_class: { type: string }
+        asset_ref: { type: [string, 'null'] }
+        link_status: { type: string }
+        incident_id: { type: string }
+        severity: { $ref: '#/components/schemas/IncidentSeverity' }
+        status: { type: string }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: [string, 'null'], format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        occurrence_count: { type: integer, minimum: 1 }
+        labels:
+          type: object
+          additionalProperties: { type: string }
+
+    InvestigationRunSummary:
+      type: object
+      required:
+        - investigation_id
+        - status
+        - requested_at
+        - completed_at
+        - failure_code
+      properties:
+        investigation_id: { type: string }
+        status: { type: string }
+        requested_at: { type: string, format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+        failure_code: { type: [string, 'null'] }
+
+    IncidentSummary:
+      type: object
+      required:
+        - incident_id
+        - title
+        - status
+        - severity
+        - derived_severity
+        - site_id
+        - room_id
+        - rack_id
+        - root_asset_ref
+        - asset_refs
+        - alert_count
+        - recovery_observed
+        - ticket_id
+        - opened_at
+        - updated_at
+      properties:
+        incident_id: { type: string }
+        title: { type: string }
+        status: { $ref: '#/components/schemas/IncidentStatus' }
+        severity: { $ref: '#/components/schemas/IncidentSeverity' }
+        derived_severity: { $ref: '#/components/schemas/IncidentSeverity' }
+        site_id: { type: [string, 'null'] }
+        room_id: { type: [string, 'null'] }
+        rack_id: { type: [string, 'null'] }
+        root_asset_ref: { type: [string, 'null'] }
+        asset_refs:
+          type: array
+          items: { type: string }
+        alert_count: { type: integer, minimum: 0 }
+        recovery_observed: { type: boolean }
+        ticket_id: { type: [string, 'null'] }
+        opened_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    IncidentDetail:
+      allOf:
+        - $ref: '#/components/schemas/IncidentSummary'
+        - type: object
+          required:
+            - severity_overridden
+            - dismiss_reason
+            - resolution_summary
+            - closure_note
+            - last_alert_at
+            - alerts
+            - blast_radius_asset_refs
+            - investigations
+            - investigation_runs
+            - maintenance_activity_ids
+          properties:
+            severity_overridden: { type: boolean }
+            dismiss_reason: { type: [string, 'null'] }
+            resolution_summary: { type: [string, 'null'] }
+            closure_note: { type: [string, 'null'] }
+            last_alert_at: { type: string, format: date-time }
+            alerts:
+              type: array
+              items: { $ref: '#/components/schemas/LinkedAlert' }
+            blast_radius_asset_refs:
+              type: array
+              items: { type: string }
+            investigations:
+              type: array
+              items:
+                type: object
+                additionalProperties: true
+            investigation_runs:
+              type: array
+              items: { $ref: '#/components/schemas/InvestigationRunSummary' }
+            maintenance_activity_ids:
+              type: array
+              items: { type: string }
+
+    InternalAssetSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - asset_ref
+        - name
+        - asset_type_id
+        - lifecycle_state
+        - agent_id
+        - current_placement
+        - hardware
+        - discovery
+      properties:
+        id: { type: string }
+        asset_ref:
+          type: string
+          pattern: '^asset:.+$'
+        name: { type: string }
+        asset_type_id: { type: string }
+        lifecycle_state: { type: string }
+        agent_id: { type: [string, 'null'] }
+        current_placement:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [rack_id, u_position]
+              properties:
+                rack_id: { type: string }
+                u_position: { type: [integer, 'null'] }
+            - type: 'null'
+        hardware:
+          type: [object, 'null']
+          additionalProperties: true
+        discovery:
+          type: [object, 'null']
+          additionalProperties: true
+
+    GraphNodeKind:
+      type: string
+      enum: [site, room, rack, asset, workload]
+
+    GraphEdgeKind:
+      type: string
+      enum: [contains, runs_on, depends_on, powered_by, cooled_by]
+
+    BlastRadiusImpact:
+      type: object
+      additionalProperties: false
+      required: [asset_ref, kind, name, distance, path_edge_kinds]
+      properties:
+        asset_ref: { type: string }
+        kind: { $ref: '#/components/schemas/GraphNodeKind' }
+        name: { type: string }
+        distance: { type: integer, minimum: 0 }
+        path_edge_kinds:
+          type: array
+          items: { $ref: '#/components/schemas/GraphEdgeKind' }
+
+    BlastRadiusResult:
+      type: object
+      additionalProperties: false
+      required: [root_asset_ref, graph_version, max_depth, impacted]
+      properties:
+        root_asset_ref: { type: string }
+        graph_version: { type: string }
+        max_depth: { type: integer, minimum: 1, maximum: 6 }
+        impacted:
+          type: array
+          items: { $ref: '#/components/schemas/BlastRadiusImpact' }
