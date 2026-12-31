@@ -13,6 +13,12 @@ info:
     through a global broadcast channel.
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 
+servers:
+  - url: https://ar-imms-ovh-sg-01.tailfd1840.ts.net
+    description: Production Core Backend API
+  - url: http://localhost:8080
+    description: Local Core Backend API
+
 paths:
   /api/v1/ai/chat:
     post:
@@ -48,7 +54,7 @@ paths:
           content:
             application/problem+json:
               schema:
-                $ref: './core-api-baseline.openapi.yaml#/components/schemas/Problem'
+                $ref: './core-api-baseline.openapi.yaml#/components/schemas/ErrorResponse'
         '404':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
@@ -80,9 +86,26 @@ paths:
       operationId: streamAiChatSession
       summary: Owner-scoped SSE stream for AI chat session progress events
       description: |
-        Streams persisted events after `Last-Event-ID` (monotonic per-session
-        integer `seq`), followed by live session-scoped events and a 25s
-        `heartbeat` event.
+        Streams persisted milestone events after `Last-Event-ID` (monotonic
+        per-session integer `seq`), followed by live session-scoped events and a
+        25s `heartbeat` event.
+
+        **Event delivery tiers (Codex / Antigravity timeline style):**
+        - **Durable milestone events** (persisted in MongoDB, carry SSE `id: <seq>`):
+          `run.accepted`, `run_start`, `turn_start`, `tool_start`, `tool_end`,
+          `compaction`, `turn_end`, `run_end`, `answer.final`, `run.failed`.
+        - **Live-only delta events** (NOT persisted, NO SSE `id:` field so
+          `Last-Event-ID` stays anchored on durable milestones):
+          - `thinking.delta`: `{ run_id, turn, delta }` — optional collapsible
+            reasoning stream when supported by the active LLM provider.
+          - `answer.delta`: `{ run_id, turn, delta }` — incremental Markdown
+            text chunks coalesced for smooth rendering.
+
+        **Structured Tool Card payloads:**
+        - `tool_start`: `{ call_id, tool, args_preview }` (secrets redacted,
+          long strings truncated).
+        - `tool_end`: `{ call_id, tool, ok, duration_ms, result_summary, error_code? }`
+          (matched to `tool_start` via `call_id`).
       security:
         - HumanAccessToken: []
       x-required-permissions: [incident:read]
@@ -97,7 +120,14 @@ paths:
           schema: { type: string }
       responses:
         '200':
-          description: Server-Sent Events stream (`run.accepted`, `run_start`, `turn_start`, `tool_start`, `tool_end`, `compaction`, `turn_end`, `run_end`, `answer.final`, `run.failed`, `heartbeat`).
+          description: Server-Sent Events stream (`run.accepted`, `run_start`, `turn_start`, `thinking.delta`, `tool_start`, `tool_end`, `answer.delta`, `compaction`, `turn_end`, `run_end`, `answer.final`, `run.failed`, `heartbeat`).
+          headers:
+            Cache-Control:
+              description: Disables buffering/transforms by proxies.
+              schema: { type: string, const: 'no-cache, no-transform' }
+            X-Accel-Buffering:
+              description: Disables Nginx/Traefik response buffering.
+              schema: { type: string, const: 'no' }
           content:
             text/event-stream:
               schema:
@@ -109,7 +139,7 @@ paths:
           content:
             application/problem+json:
               schema:
-                $ref: './core-api-baseline.openapi.yaml#/components/schemas/Problem'
+                $ref: './core-api-baseline.openapi.yaml#/components/schemas/ErrorResponse'
         '404':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
@@ -139,7 +169,7 @@ paths:
           content:
             application/problem+json:
               schema:
-                $ref: './core-api-baseline.openapi.yaml#/components/schemas/Problem'
+                $ref: './core-api-baseline.openapi.yaml#/components/schemas/ErrorResponse'
         '404':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
 
@@ -149,9 +179,12 @@ paths:
       summary: Internal callback for `sre-agent` to emit chat run events
       description: |
         Authenticated by `SreAgentTokenGuard` (`MONITORING_SRE_AGENT_TOKEN`).
-        Atomically assigns the next per-session `seq`, persists the event into
-        MongoDB, updates run status (`RUNNING`, `COMPLETED` on `answer.final`,
-        or `FAILED` on `run.failed`), and emits to the owner's session SSE stream.
+        For live-only events (`thinking.delta`, `answer.delta`), forwards
+        directly to the owner's session SSE stream without persisting to MongoDB
+        (`seq: 0`). For durable events, atomically assigns the next per-session
+        `seq`, persists the event into MongoDB, updates run status (`RUNNING`,
+        `COMPLETED` on `answer.final`, or `FAILED` on `run.failed`), and emits
+        to the owner's session SSE stream.
       security:
         - SreAgentToken: []
       parameters:
@@ -167,7 +200,7 @@ paths:
               $ref: '#/components/schemas/IngestAiChatEventRequest'
       responses:
         '200':
-          description: Event persisted and published to session SSE stream.
+          description: "Event accepted and published to session SSE stream (`seq: 0` for live-only `*.delta` events)."
           content:
             application/json:
               schema:
@@ -175,7 +208,7 @@ paths:
                 required: [accepted, seq]
                 properties:
                   accepted: { type: boolean, const: true }
-                  seq: { type: integer, minimum: 1 }
+                  seq: { type: integer, minimum: 0 }
         '401':
           $ref: './core-api-baseline.openapi.yaml#/components/responses/Problem'
         '404':
@@ -184,7 +217,10 @@ paths:
 components:
   securitySchemes:
     HumanAccessToken:
-      $ref: './core-api-baseline.openapi.yaml#/components/securitySchemes/HumanAccessToken'
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Human operator JWT access token issued by `/api/v1/auth/login`.
     SreAgentToken:
       type: http
       scheme: bearer
@@ -225,12 +261,20 @@ components:
       type: object
       required: [seq, event, summary, payload, timestamp]
       properties:
-        seq: { type: integer, minimum: 1 }
-        event: { type: string }
+        seq:
+          type: integer
+          minimum: 1
+          description: Monotonic per-session sequence number (persisted events only).
+        event:
+          type: string
+          description: Event name (`run.accepted`, `run_start`, `turn_start`, `tool_start`, `tool_end`, `compaction`, `turn_end`, `run_end`, `answer.final`, `run.failed`).
         summary: { type: string }
         payload:
           type: object
           additionalProperties: true
+          description: |
+            Event-specific payload. For `tool_start`: `{ call_id, tool, args_preview }`.
+            For `tool_end`: `{ call_id, tool, ok, duration_ms, result_summary, error_code? }`.
         timestamp: { type: string }
 
     AiChatRun:
