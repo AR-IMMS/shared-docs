@@ -414,7 +414,7 @@ components:
 
     EvidenceSource:
       type: string
-      enum: [prometheus, loki, tempo, qdrant, r2, snapshot]
+      enum: [prometheus, loki, tempo, qdrant, r2, snapshot, core_api, web]
 
     EvidenceRef:
       type: object
@@ -1210,6 +1210,15 @@ components:
           items: { $ref: '#/components/schemas/EvidenceRef' }
         citations:
           type: array
+          description: |
+            Deduplicated clickable source citations collected across read-only tools.
+            Known `source` values: `web` (HTTP(S) URL), `incident` (`/incidents/{id}`),
+            `asset` (`/assets`), `maintenance` (`/maintenance?activityId={id}`),
+            `scheduling` (`/maintenance`), and `qdrant` (runbook/incident_case ref).
+            Internal Core read endpoints queried by the harness use bounded defaults:
+            - `GET /api/v1/internal/sre/maintenance-activities` (`lookback_days=30`, max `90`, `page_size=10`, max `25`)
+            - `GET /api/v1/internal/sre/scheduling/windows` (default `[now-7d, now+14d]`, max span `90d`, `page_size=10`, max `25`)
+            - `GET /api/v1/internal/sre/scheduling/change-freezes` (default `status=ACTIVE`, `[now-1d, now+14d]`, `page_size=10`, max `20`)
           items:
             type: object
             additionalProperties: true
