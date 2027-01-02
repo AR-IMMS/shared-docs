@@ -482,12 +482,18 @@ paths:
         - Agent Inventory
       operationId: getFleetInventorySummary
       summary: Get Fleet-managed Agent inventory summary
-      description: Returns an on-demand summary of Fleet-managed Agents (excluding legacy bindings and historical `REVOKED` agents superseded by an `ACTIVE` or newer enrollment on the same `node_id`), including trust status, connectivity (`ONLINE | OFFLINE` derived from persisted `identity_agents.last_seen_at` within 90s), 24h staleness, recent enrollment, and rollout config state counts.
+      description: "Returns a summary of Fleet-managed Agents (excluding legacy bindings and historical `REVOKED` agents superseded by an `ACTIVE` or newer enrollment on the same `node_id`), including trust status, connectivity (`ONLINE | OFFLINE` derived from persisted `identity_agents.last_seen_at` within 90s), 24h staleness, recent enrollment, and rollout config state counts. Fleet Manager coalesces concurrent reads with a short 10s TTL singleflight cache that is immediately invalidated (with generation guard against stale in-flight write-backs) on enrollment, revocation/uninstall, connectivity change, assignment state change, invitation change, and stale sweep transitions. Core Backend responds with `Cache-Control: no-store`."
       x-required-permissions:
         - fleet:read
       responses:
         '200':
           description: Successful operation
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+              description: Prevents browsers and intermediary proxies from caching summary snapshots.
           content:
             application/json:
               schema:
@@ -643,7 +649,7 @@ paths:
                       lifecycle_status:
                         type: string
                         enum: [ACTIVE, STALE]
-                        description: Marked `STALE` by leader-gated stale agent sweeper when silent past `FLEET_STALE_AGENT_THRESHOLD` (cleared automatically on next heartbeat/observation). Emitted via `fleet.agent.stale` NATS event; gRPC `RuntimeHandler` proto extension tracked separately.
+                        description: Marked `STALE` by leader-gated stale agent sweeper when silent past `FLEET_STALE_AGENT_THRESHOLD` (cleared automatically on next heartbeat/observation or when a live OpAMP session is present). Emitted via `fleet.agent.stale` NATS event and returned by gRPC `AgentRuntimeService.GetAgentRuntime`.
                       stale_since:
                         type: string
                         format: date-time
