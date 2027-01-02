@@ -201,6 +201,47 @@ paths:
         '503':
           $ref: '#/components/responses/HttpError'
 
+  /v1/chat/stream:
+    post:
+      operationId: streamSreChat
+      summary: Stream a read-only AI SRE operator chat turn over SSE
+      description: |
+        Authenticates via `SRE_AGENT_DISPATCH_TOKEN`.
+        Returns a `text/event-stream` response emitting harness timeline events
+        in real time (`run_start`, `turn_start`, `thinking.delta`, `tool_start`,
+        `tool_end`, `answer.delta`, `compaction`, `turn_end`, `run_end`), ending
+        with terminal `answer.final` (carrying `ChatResponseV1`) or `run.failed`.
+        Emits `: keepalive` comments every 15s while waiting on upstream calls.
+      tags: [Chat]
+      security:
+        - InvestigationDispatchToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatRequestV1'
+      responses:
+        '200':
+          description: Server-Sent Events stream terminating with `answer.final` or `run.failed`.
+          headers:
+            Cache-Control:
+              description: Disables proxy buffering/transforms.
+              schema: { type: string, const: 'no-cache, no-transform' }
+            X-Accel-Buffering:
+              description: Disables Nginx/Traefik response buffering.
+              schema: { type: string, const: 'no' }
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/HttpError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/HttpError'
+
   /v1/scheduling/propose:
     post:
       operationId: proposeSchedule
@@ -1180,3 +1221,36 @@ components:
           items: { $ref: '#/components/schemas/HarnessStepLogV1' }
         stop_decision: { $ref: '#/components/schemas/StopDecisionV1' }
         usage: { $ref: '#/components/schemas/LLMUsage' }
+
+    HarnessEventV1:
+      type: object
+      additionalProperties: false
+      required: [event, run_id, timestamp]
+      properties:
+        event:
+          type: string
+          enum:
+            - run_start
+            - turn_start
+            - thinking.delta
+            - tool_start
+            - tool_end
+            - answer.delta
+            - compaction
+            - turn_end
+            - run_end
+        run_id: { type: string, minLength: 1 }
+        step_index: { type: integer, minimum: 0, default: 0 }
+        summary: { type: string, default: '' }
+        payload:
+          type: object
+          additionalProperties: true
+          description: |
+            Event-specific fields:
+            - `thinking.delta` / `answer.delta`: `{ run_id, turn, delta }`
+            - `tool_start`: `{ call_id, tool, args_preview }` (secrets redacted)
+            - `tool_end`: `{ call_id, tool, ok, duration_ms, result_summary, error_code }`
+            - `turn_start`: `{ turn, max_steps }`
+            - `turn_end`: `{ turn }`
+            - `compaction`: `{ dropped_messages }`
+        timestamp: { type: string }
